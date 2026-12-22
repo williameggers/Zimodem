@@ -16,6 +16,8 @@ To build this firmware for the ESP-32, I also used the Arduino IDE rev 1.8.10 wi
 
 ** Before you build, you'll want to go through the file zimodem.ino and configure the various #defines to reflect hardware pin assignments and features.   These especially include: INCLUDE_IRCC, SUPPORT_LED_PINS, INCLUDE_SD_SHELL, INCLUDE_OTH_UPDATES, DEFAULT_BAUD_RATE, PIN_FACTORY_RESET, all the various DEFAULT_PIN_* assignments for your hardware, INCLUDE_SSH, and MAX_PIN_NO.   In addition, at the top of pet2asc.h is where the default main and debug uarts are assigned (MAIN_UART_NUM).  Make sure those reflect your wiring as well. 
 
+For the PlatformIO command-line build in the development container, including the ESP32-S3 Pocket Dongle USB CDC (ACM) serial configuration, see BUILD.md.
+
 Using:
 ------
 Upon initialization, or any time the ESP module is reset, the modem will display its version, and some information about the host hardware, and then read a configuration file from the internal SPIFFS to re-establish the previously set baud rate, and to attempt to re-connect to the previously connected wireless router.  The first time it is run, the firmware will set a baud rate of 1200 and display INITALIZED to let you know that no previous wifi configuration was found.  Once the serial terminal displays READY, it is ready to receive commands.  

@@ -113,6 +113,7 @@ void ZSerial::setFlowControlType(FlowControlType type)
 {
   flowControlType = type;
 #ifdef ZIMODEM_ESP32
+# ifndef ZIMODEM_USB_CDC
   if(flowControlType == FCT_RTSCTS)
   {
     uart_set_hw_flow_ctrl(MAIN_UART_NUM,UART_HW_FLOWCTRL_DISABLE,0);
@@ -158,6 +159,7 @@ void ZSerial::setFlowControlType(FlowControlType type)
   }
   else
     uart_set_hw_flow_ctrl(MAIN_UART_NUM,UART_HW_FLOWCTRL_DISABLE,0);
+# endif
 #endif
 }
 
@@ -191,12 +193,16 @@ bool ZSerial::isSerialOut()
   switch(flowControlType)
   {
   case FCT_RTSCTS:
+#ifdef ZIMODEM_USB_CDC
+    return true;
+#else
     if(pinSupport[pinCTS])
     {
       //debugPrintf("CTS: pin %d (%d == %d)\r\n",pinCTS,digitalRead(pinCTS),ctsActive);
       return (digitalRead(pinCTS) == ctsActive);
     }
     return true;
+#endif
   case FCT_NORMAL:
   case FCT_AUTOOFF:
   case FCT_MANUAL:
@@ -211,6 +217,9 @@ bool ZSerial::isSerialOut()
 
 bool ZSerial::isSerialCancelled()
 {
+#ifdef ZIMODEM_USB_CDC
+  return false;
+#else
   if(flowControlType == FCT_RTSCTS)
   {
     if(pinSupport[pinCTS])
@@ -220,6 +229,7 @@ bool ZSerial::isSerialCancelled()
     }
   }
   return false;
+#endif
 }
 
 bool ZSerial::isSerialHalted()

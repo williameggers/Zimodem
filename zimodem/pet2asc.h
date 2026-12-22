@@ -22,18 +22,25 @@
 # include "SD.h"
 # include "SPI.h"
 # include "driver/uart.h"
-# if defined(ARDUINO_ESP32C3_DEV)
-#   define MAIN_UART_NUM UART_NUM_0
-#   define DEBUG_UART_NUM -1
-# elif defined(ARDUINO_ESP32S3_DEV) || (!defined(UART_NUM_2))
-#   define MAIN_UART_NUM UART_NUM_1
-#   define DEBUG_UART_NUM UART_NUM_0
+# if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+    /* Use the native USB CDC (ACM) port as the modem serial port. */
+#   define ZIMODEM_USB_CDC
+#   define HWSerial Serial
+#   define DBSerial Serial0
 # else
-#   define MAIN_UART_NUM UART_NUM_2
-#   define DEBUG_UART_NUM UART_NUM_0
-# endif
+#   if defined(ARDUINO_ESP32C3_DEV)
+#     define MAIN_UART_NUM UART_NUM_0
+#     define DEBUG_UART_NUM -1
+#   elif defined(ARDUINO_ESP32S3_DEV) || (!defined(UART_NUM_2))
+#     define MAIN_UART_NUM UART_NUM_1
+#     define DEBUG_UART_NUM UART_NUM_0
+#   else
+#     define MAIN_UART_NUM UART_NUM_2
+#     define DEBUG_UART_NUM UART_NUM_0
+#   endif
   static HardwareSerial HWSerial(MAIN_UART_NUM);
   static HardwareSerial DBSerial(DEBUG_UART_NUM);
+# endif
 #else
 # include "ESP8266WiFi.h"
 # define HWSerial Serial

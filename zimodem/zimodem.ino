@@ -449,7 +449,9 @@ static void changeBaudRate(int baudRate)
   dequeSize=1+(baudRate/INTERNAL_FLOW_CONTROL_DIV);
   debugPrintf("Baud %d, Deque constant now: %d\r\n",baudRate,dequeSize);
 #ifdef ZIMODEM_ESP32
+# ifndef ZIMODEM_USB_CDC
   HWSerial.updateBaudRate(baudRate);
+# endif
 #else
   HWSerial.begin(baudRate, serialConfig);  //Change baud rate
 #endif
@@ -465,12 +467,14 @@ static void changeSerialConfig(SerialConfig conf)
   debugPrintf("Config changing to %dbps, %d.\r\n",baudRate,(int)conf);
   dequeSize=1+(baudRate/INTERNAL_FLOW_CONTROL_DIV);
   debugPrintf("Deque constant now: %d\r\n",dequeSize);
+#ifndef ZIMODEM_USB_CDC
 # ifdef DEFAULT_PIN_RXD
     debugPrintf("Using BPS %d, RXD %d, TXD %d\r\n",baudRate,DEFAULT_PIN_RXD, DEFAULT_PIN_TXD);
     HWSerial.begin(baudRate, conf, DEFAULT_PIN_RXD, DEFAULT_PIN_TXD);
 # else
     HWSerial.begin(baudRate, conf);  //Change baud rate
 # endif
+#endif
   debugPrintf("Config changed.\r\n");
 }
 
@@ -566,6 +570,12 @@ void setup()
     for(int i=1;i<=21;i++)
       pinSupport[i]=true;
 
+#   ifdef ZIMODEM_USB_CDC
+    // GPIO19/20 are the native USB D-/D+ pins on the ESP32-S3
+    pinSupport[19]=false;
+    pinSupport[20]=false;
+#   endif
+
     // 35,36,37 are PSRAM
     for(int i=38;i<=42;i++)
       pinSupport[i]=true;
@@ -611,13 +621,22 @@ void setup()
     SPIFFS.begin();
     debugPrintf("SPIFFS Formatted.\r\n");
   }
-# ifdef DEFAULT_PIN_RXD
+# ifdef ZIMODEM_USB_CDC
+    debugPrintf("Using USB CDC serial port\r\n");
+    HWSerial.setRxBufferSize(RX_BUFFER_SIZE);
+#  if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE
+    HWSerial.setTxBufferSize(SER_WRITE_BUFSIZE);
+#  endif
+    HWSerial.begin(DEFAULT_BAUD_RATE);  //Start USB CDC Serial
+# else
+#  ifdef DEFAULT_PIN_RXD
     debugPrintf("Using BPS %d, RXD %d, TXD %d\r\n",DEFAULT_BAUD_RATE,DEFAULT_PIN_RXD, DEFAULT_PIN_TXD);
     HWSerial.begin(DEFAULT_BAUD_RATE, DEFAULT_SERIAL_CONFIG, DEFAULT_PIN_RXD, DEFAULT_PIN_TXD);
-# else
+#  else
     HWSerial.begin(DEFAULT_BAUD_RATE, DEFAULT_SERIAL_CONFIG);  //Start Serial
-# endif
+#  endif
   HWSerial.setRxBufferSize(RX_BUFFER_SIZE);
+# endif
   commandMode.loadConfig();
   PhoneBookEntry::loadPhonebook();
   dcdStatus = dcdInactive;

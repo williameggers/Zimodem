@@ -610,6 +610,8 @@ void ZCommand::loadConfig()
 {
   if(WiFi.status() == WL_CONNECTED)
     WiFi.disconnect();
+  lastConnectAttempt = 0;
+  wifiLastStatus = WL_IDLE_STATUS;
   setConfigDefaults();
   String argv[CFG_LAST+1];
   parseConfigOptions(argv);

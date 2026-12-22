@@ -18,6 +18,12 @@
 
 static void initSDShell()
 {
+#if ZIMODEM_DISPLAY
+  // The Pocket-Dongle-S3 LCD uses GPIO10-14 (including the generic SPI SD CS
+  // on GPIO14).  The board's card slot is on SD_MMC pins 16-18, so do not
+  // initialize the SPI SD driver while the display is enabled.
+  debugPrintf("SPI SD disabled; display uses GPIO10-14.\r\n");
+#else
 #ifdef DEFAULT_PIN_SD_CS
   if(SD.begin(DEFAULT_PIN_SD_CS))
 #else
@@ -26,6 +32,7 @@ static void initSDShell()
   {
       debugPrintf("External SD card initialized.\r\n");
   }
+#endif
 }
 
 ZBrowser::~ZBrowser()

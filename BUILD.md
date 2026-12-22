@@ -37,6 +37,26 @@ The legacy UART1 pins (`GPIO15` RX, `GPIO16` TX) are not used by this build. The
 
 If you open the board definition in the Arduino IDE instead of PlatformIO, select **USB Mode: Hardware CDC and JTAG** and **USB CDC On Boot: Enabled** to match these flags.
 
+## Status display
+
+The Pocket Dongle S3 build enables the on-board 0.96-inch ST7735 status display with `-DZIMODEM_DISPLAY=1` in `platformio.ini`. The wiring and panel setup are the ones proven on this exact board by TinyBBS/TinyIRC:
+
+| Function | GPIO |
+| --- | ---: |
+| TFT SCLK | 10 |
+| TFT MOSI | 11 |
+| TFT CS | 12 |
+| TFT DC | 13 |
+| TFT RST | 14 |
+
+The panel is constructed with an 80x160 native size and ST7735 offsets `26, 1, 26, 1`, then rotated to 160x80 landscape. It uses the **Arduino GFX Library for Arduino** (`moononournation/GFX Library for Arduino`), not TFT_eSPI. The library is pinned to `1.5.9` because newer releases require an Arduino-ESP32 3.x header that is absent from the pinned 2.0.17 core.
+
+The dashboard is refreshed at most once per second, with an immediate redraw when connection state changes, and redraws only changed text regions. It shows Wi-Fi state and RSSI, SSID, IP address, the configured serial rate (`SER`, for example `SER 38400`), open link count, current mode, and time or uptime. The `SER` value is the stored Zimodem baud-rate setting; it does not change the USB CDC line rate.
+
+GPIOs 10-14 are removed from `pinSupport`, so `AT&S` cannot reassign the display pins. The generic SPI SD initialization is skipped in this build because the display occupies the SPI pins and GPIO14 (the generic SD chip-select); the board's actual microSD slot is wired to SD_MMC GPIO16-18 and is not yet mounted by Zimodem. The `INCLUDE_SD_SHELL` protocol features remain compiled. To disable the display, remove `-DZIMODEM_DISPLAY=1`.
+
+SSH support is enabled by `INCLUDE_SSH` in `zimodem.ino`; no extra PlatformIO flag is required. After flashing, an SSH connection can be checked with `ATDS"user:pass@hostname:22"` (the `S` modifier selects SSH).
+
 ## Build
 
 From the repository root in the running devcontainer, run:

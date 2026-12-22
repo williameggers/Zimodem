@@ -19,6 +19,10 @@ const char compile_date[] = __DATE__ " " __TIME__;
 #define DEFAULT_NO_DELAY true
 #define null 0
 
+#ifndef ZIMODEM_DISPLAY
+# define ZIMODEM_DISPLAY 0
+#endif
+
 
 #define INCLUDE_IRCC true
 #define INCLUDE_SD_SHELL true  /* ESP32 only, requires SPI SD card interface */
@@ -217,6 +221,7 @@ class ZMode
 #include "zconfigmode.h"
 #include "zcommand.h"
 #include "zprint.h"
+#include "zdisplay.h"
 
 #if INCLUDE_SD_SHELL
 #  if INCLUDE_HOSTCM
@@ -293,6 +298,8 @@ static IPAddress *staticGW = null;
 static IPAddress *staticSN = null;
 static unsigned long lastConnectAttempt = 0;
 static unsigned long nextReconnectDelay = 0; // zero means don't attempt reconnects
+static bool wifiConnecting = false;
+static int wifiLastStatus = WL_IDLE_STATUS;
 static SerialConfig serialConfig = DEFAULT_SERIAL_CONFIG;
 static int baudRate=DEFAULT_BAUD_RATE;
 static int dequeSize=1+(DEFAULT_BAUD_RATE/INTERNAL_FLOW_CONTROL_DIV);
@@ -373,6 +380,9 @@ static void setNewStaticIPs(IPAddress *ip, IPAddress *dns, IPAddress *gateWay, I
 
 static bool connectWifi(const char* ssid, const char* password, IPAddress *ip, IPAddress *dns, IPAddress *gateWay, IPAddress *subNet)
 {
+  wifiConnecting = true;
+  wifiLastStatus = WL_IDLE_STATUS;
+  zdisplayTick(true);
   while(WiFi.status() == WL_CONNECTED)
   {
     WiFi.disconnect();
@@ -387,7 +397,12 @@ static bool connectWifi(const char* ssid, const char* password, IPAddress *ip, I
   if((ip != null)&&(gateWay != null)&&(dns != null)&&(subNet!=null))
   {
     if(!WiFi.config(*ip,*gateWay,*subNet,*dns))
+    {
+      wifiLastStatus = WL_CONNECT_FAILED;
+      wifiConnecting = false;
+      zdisplayTick(true);
       return false;
+    }
   }
   WiFi.begin(ssid, password);
 #if defined(ARDUINO_MAKERGO_C3_SUPERMINI) || defined(ARDUINO_NOLOGO_ESP32C3_SUPER_MINI)
@@ -402,12 +417,14 @@ static bool connectWifi(const char* ssid, const char* password, IPAddress *ip, I
     WiFiCounter++;
     if(!amConnected)
       delay(500);
+    zdisplayTick();
     amConnected = (WiFi.status() == WL_CONNECTED) && (strcmp(WiFi.localIP().toString().c_str(), "0.0.0.0")!=0);
   }
   lastConnectAttempt = millis();
   if(lastConnectAttempt == 0)  // it IS possible for millis() to be 0, but we need to ignore it.
     lastConnectAttempt = 1; // 0 is a special case, so skip it
 
+  wifiLastStatus = (int)WiFi.status();
   if(!amConnected)
   {
     nextReconnectDelay = 0; // assume no retry is desired.. let the caller set it up, as it could be bad PW
@@ -421,6 +438,8 @@ static bool connectWifi(const char* ssid, const char* password, IPAddress *ip, I
 #endif
   if(WiFi.status() == WL_CONNECTED)
     debugPrintf("Connected to %s with IP %s.\r\n",ssid,WiFi.localIP().toString().c_str());
+  wifiConnecting = false;
+  zdisplayTick(true);
   return (WiFi.status() == WL_CONNECTED);
 }
 
@@ -594,6 +613,15 @@ void setup()
      pinSupport[i]=true;
    pinSupport[39]=true;
 # endif
+
+# if ZIMODEM_DISPLAY
+    // The on-board ST7735 owns these pins; do not expose them to AT&S.
+    pinSupport[ZDISPLAY_PIN_SCLK]=false;
+    pinSupport[ZDISPLAY_PIN_MOSI]=false;
+    pinSupport[ZDISPLAY_PIN_CS]=false;
+    pinSupport[ZDISPLAY_PIN_DC]=false;
+    pinSupport[ZDISPLAY_PIN_RST]=false;
+# endif
 #else
   pinSupport[0]=true;
   pinSupport[2]=true;
@@ -613,6 +641,7 @@ void setup()
 #endif
 
   debugPrintf("Zimodem %s firmware starting initialization\r\n",ZIMODEM_VERSION);
+  zdisplayBegin();
   initSDShell();
   currMode = &commandMode;
   if(!SPIFFS.begin())
@@ -734,4 +763,5 @@ void loop()
   }
   currMode->loop();
   zclock.tick();
+  zdisplayTick();
 }

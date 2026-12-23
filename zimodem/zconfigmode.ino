@@ -807,19 +807,23 @@ void ZConfig::loop()
         if(!useDHCP)
         {
           String str;
+          serial.printf("%sDHCP is OFF (static IP)%s",EOLNC,EOLNC);
           ConnSettings::IPtoStr(&lastIP,str);
-          serial.printf("%s[IP]: %s%s",EOLNC,str.c_str(),EOLNC);
+          serial.printf("[IP]: %s%s",str.c_str(),EOLNC);
           ConnSettings::IPtoStr(&lastSN,str);
           serial.printf("[SUBNET]: %s%s",str.c_str(),EOLNC);
           ConnSettings::IPtoStr(&lastGW,str);
           serial.printf("[GATEWAY]: %s%s",str.c_str(),EOLNC);
           ConnSettings::IPtoStr(&lastDNS,str);
           serial.printf("[DNS]: %s%s",str.c_str(),EOLNC);
-          serial.printf("[ENABLE] Enable DHCP%s",EOLNC);
+          serial.printf("[ENABLE] Use DHCP (automatic IP)%s",EOLNC);
         }
         else
-          serial.printf("%s[DISABLE] DHCP%s",EOLNC,EOLNC);
-        serial.printf("%sEnter option to toggle or ENTER to exit%s: ",EOLNC,EOLNC);
+        {
+          serial.printf("%sDHCP is ON (automatic IP)%s",EOLNC,EOLNC);
+          serial.printf("[DISABLE] Switch to static IP%s",EOLNC);
+        }
+        serial.printf("%sEnter name in [BRACKETS] or ENTER%s: ",EOLNC,EOLNC);
         break;
       }
       case ZCFGMENU_WIMENU:

@@ -28,7 +28,6 @@ class ZStream : public ZMode
 {
   private:
     WiFiClientNode *current = null;
-    unsigned long nextFlushMs = 0;
     ZSerial serial;
     HangupType hangupType = HANGUP_NONE;
     int lastDTR = 0;

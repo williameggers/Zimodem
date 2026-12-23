@@ -188,7 +188,6 @@ void ZStream::socketWrite(uint8_t *buf, uint8_t len)
     for(int i=0;i<len;i++)
       logSocketOut(buf[i]);
     current->write(buf,len);
-    nextFlushMs=millis()+250;
   }
 }
 
@@ -200,7 +199,6 @@ void ZStream::socketWrite(uint8_t c)
       current->write(c);
     current->write(c);
     logSocketOut(c);
-    nextFlushMs=millis()+250;
     //current->flush(); // rendered safe by available check
     //delay(0);
     //yield();
@@ -344,13 +342,7 @@ void ZStream::loop()
         }
       }
     }
-    if(serial.isSerialOut())
-    {
-      if((nextFlushMs > 0) && (millis() > nextFlushMs))
-      {
-        nextFlushMs = 0;
-        serial.flush();
-      }
+    if(serial.isSerialOut()) {
       serialOutDeque();
     }
   }

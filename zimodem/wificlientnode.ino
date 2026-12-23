@@ -493,7 +493,7 @@ int WiFiClientNode::getNumOpenWiFiConnections()
      ||(chkConn->available()>0)
      ||((chkConn == conns)
        &&((serialOutBufferBytesRemaining() <SER_WRITE_BUFSIZE-1)
-         ||(HWSerial.availableForWrite()<SER_BUFSIZE))))
+         ||(hwSerialAvailableForWrite()<SER_BUFSIZE))))
     && chkConn->isAnswered())
       num++;
   }

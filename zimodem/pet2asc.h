@@ -19,10 +19,19 @@
 # include <HardwareSerial.h>
 # include <SPIFFS.h>
 # include <Update.h>
-# include "SD.h"
+# if INCLUDE_SD_SHELL
+#   include "SD.h"
+# endif
 # include "SPI.h"
 # include "driver/uart.h"
-# if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+# if ZIMODEM_USB_MSC
+    /* TinyUSB composite device: CDC (ACM) modem port plus SD card drive. */
+#   include "USBCDC.h"
+#   include "tusb.h"
+#   define ZIMODEM_USB_CDC
+#   define DBSerial Serial
+  static USBCDC HWSerial(0);
+# elif defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
     /* Use the native USB CDC (ACM) port as the modem serial port. */
 #   define ZIMODEM_USB_CDC
 #   define HWSerial Serial

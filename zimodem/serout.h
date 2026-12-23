@@ -31,7 +31,9 @@ enum FlowControlType
 };
 
 static bool enableRtsCts = true;
-#ifdef ZIMODEM_ESP32
+#if ZIMODEM_USB_MSC
+#  define SER_BUFSIZE CONFIG_TINYUSB_CDC_TX_BUFSIZE
+#elif defined(ZIMODEM_ESP32)
 #  define SER_BUFSIZE 0x7F
 #else
 #  define SER_BUFSIZE 128
@@ -43,6 +45,7 @@ static int serialDelayMs = 0;
 static char FBUF[256];
 
 static void serialDirectWrite(uint8_t c);
+static int hwSerialAvailableForWrite();
 static void serialOutDeque();
 static int serialOutBufferBytesRemaining();
 static void clearSerialOutBuffer();

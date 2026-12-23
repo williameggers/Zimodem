@@ -16,6 +16,17 @@
 
 #include <cstring>
 
+static int hwSerialAvailableForWrite()
+{
+#if ZIMODEM_USB_MSC
+  // USBCDC reports no room when no terminal is open.  Report an empty buffer
+  // instead, so that pending output is discarded rather than waited on forever.
+  if(!tud_cdc_n_connected(0))
+    return SER_BUFSIZE;
+#endif
+  return HWSerial.availableForWrite();
+}
+
 static void serialDirectWrite(uint8_t c)
 {
   HWSerial.write(c);
@@ -35,7 +46,7 @@ static void serialOutDeque()
 {
 #ifdef ZIMODEM_ESP32
   while((TBUFhead != TBUFtail)
-  &&((SER_BUFSIZE - HWSerial.availableForWrite())<dequeSize))
+  &&((SER_BUFSIZE - hwSerialAvailableForWrite())<dequeSize))
 #else
   if((TBUFhead != TBUFtail)
   &&(HWSerial.availableForWrite()>=SER_BUFSIZE)) // necessary for esp8266 flow control
@@ -269,7 +280,7 @@ void ZSerial::enqueByte(uint8_t c)
     case FCT_NORMAL:
     case FCT_AUTOOFF:
     case FCT_MANUAL:
-      if((HWSerial.availableForWrite() >= SER_BUFSIZE)
+      if((hwSerialAvailableForWrite() >= SER_BUFSIZE)
       &&(HWSerial.available() == 0)
       &&(XON_STATE))
       {

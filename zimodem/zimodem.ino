@@ -35,6 +35,11 @@ const char compile_date[] = __DATE__ " " __TIME__;
 #define INCLUDE_OTH_UPDATES true // comment out if you make incompatible firmware
 #define INCLUDE_SLIP true
 #define INCLUDE_PPP true
+#if ZIMODEM_USB_MSC // the USB host owns the SD card, so nothing here may touch it
+# undef INCLUDE_SD_SHELL
+# undef INCLUDE_HOSTCM
+# undef INCLUDE_COMET64
+#endif
 //#define SUPPORT_LED_PINS true // enable if you have the spare gpio pins and leds
 //#define INCLUDE_CMDRX16 true // enable this if you are David or Kevin
 //#define USE_DEVUPDATER true // only enable this if your name is Bo
@@ -222,6 +227,7 @@ class ZMode
 #include "zcommand.h"
 #include "zprint.h"
 #include "zdisplay.h"
+#include "zusbmsc.h"
 
 #if INCLUDE_SD_SHELL
 #  if INCLUDE_HOSTCM
@@ -622,6 +628,16 @@ void setup()
     pinSupport[ZDISPLAY_PIN_DC]=false;
     pinSupport[ZDISPLAY_PIN_RST]=false;
 # endif
+
+# if ZIMODEM_USB_MSC
+    // The SD card slot owns these pins, which include the default RTS/CTS.
+    pinSupport[ZUSBMSC_PIN_CLK]=false;
+    pinSupport[ZUSBMSC_PIN_CMD]=false;
+    pinSupport[ZUSBMSC_PIN_D0]=false;
+    pinSupport[ZUSBMSC_PIN_D1]=false;
+    pinSupport[ZUSBMSC_PIN_D2]=false;
+    pinSupport[ZUSBMSC_PIN_D3]=false;
+# endif
 #else
   pinSupport[0]=true;
   pinSupport[2]=true;
@@ -656,7 +672,11 @@ void setup()
 #  if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE
     HWSerial.setTxBufferSize(SER_WRITE_BUFSIZE);
 #  endif
+#  if ZIMODEM_USB_MSC
+    HWSerial.enableReboot(false); // else opening the port at 1200 baud enters the bootloader
+#  endif
     HWSerial.begin(DEFAULT_BAUD_RATE);  //Start USB CDC Serial
+    zusbmscBegin(); // adds the SD card drive and starts the composite device
 # else
 #  ifdef DEFAULT_PIN_RXD
     debugPrintf("Using BPS %d, RXD %d, TXD %d\r\n",DEFAULT_BAUD_RATE,DEFAULT_PIN_RXD, DEFAULT_PIN_TXD);

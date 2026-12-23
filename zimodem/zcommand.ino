@@ -3033,6 +3033,14 @@ ZResult ZCommand::doSerialCommand()
             pppMode.switchTo();
         }
 #  endif
+#  if ZIMODEM_USB_TRACE
+        else
+        if(strcmp((const char *)vbuf,"usbtrace")==0)
+        {
+            zusbTraceDump(serial, EOLN.c_str());
+            result = ZOK;
+        }
+#  endif
 #  if INCLUDE_PING
         else
         if((strstr((const char *)vbuf,"ping")==(char *)vbuf))

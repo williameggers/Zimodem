@@ -1,6 +1,6 @@
 # Building Zimodem for the ESP32-S3 Pocket Dongle
 
-This document describes the reproducible PlatformIO build for the Zimodem firmware on the **Pocket Dongle S3** (`ESP32-S3 N16R8`, 16 MB flash, 8 MB PSRAM), configured to expose the modem over the ESP32-S3 native USB **CDC (ACM)** device instead of a UART header. After flashing, the dongle enumerates on a Linux host as `/dev/ttyACM0`, prints the Zimodem banner, and accepts normal Zimodem `AT` commands. The ESP32-S3's Wi-Fi radio is still used for all Internet connections, exactly as with other Zimodem ESP32 targets.
+This document describes the reproducible PlatformIO build for the Zimodem firmware on the **Pocket Dongle S3** (`ESP32-S3 N16R8`, 16 MB flash, 8 MB PSRAM), configured as a USB composite device: the modem on a **CDC (ACM)** serial port instead of a UART header, and the microSD card as a USB drive. After flashing, the dongle enumerates on a Linux host as `/dev/ttyACM0`, prints the Zimodem banner, and accepts normal Zimodem `AT` commands. The ESP32-S3's Wi-Fi radio is still used for all Internet connections, exactly as with other Zimodem ESP32 targets.
 
 ## Target and repository layout
 
@@ -8,34 +8,46 @@ This document describes the reproducible PlatformIO build for the Zimodem firmwa
 | --- | --- |
 | `.devcontainer/devcontainer.json` | Running development container; privileged so host USB serial devices are visible inside the container. |
 | `.devcontainer/Dockerfile` | Installs build tools, creates the PlatformIO virtual environment at `/opt/platformio-venv`, puts `pio` on `PATH`, and adds the container's `vscode` user to `dialout`. |
-| `boards/esp32-s3-devkitc1-n16r8.json` | Custom PlatformIO board definition: `ARDUINO_ESP32S3_DEV`, 16 MB flash, `qio_opi` memory type with `BOARD_HAS_PSRAM`, `ARDUINO_USB_MODE=1` (Hardware CDC and JTAG), USB VID/PID `0x303A:0x1001`. |
-| `platformio.ini` | PlatformIO environment `esp32-s3-pocket-dongle`; pins `espressif32@6.13.0` (Arduino-ESP32 2.0.17), selects the custom board, uses `zimodem/` as the source directory, and enables USB CDC on boot. |
+| `boards/esp32-s3-devkitc1-n16r8.json` | Custom PlatformIO board definition: `ARDUINO_ESP32S3_DEV`, 16 MB flash, `qio_opi` memory type with `BOARD_HAS_PSRAM`, `ARDUINO_USB_MODE=1` (overridden in `platformio.ini`). |
+| `platformio.ini` | PlatformIO environment `esp32-s3-pocket-dongle`; pins `espressif32@6.13.0` (Arduino-ESP32 2.0.17), selects the custom board, uses `zimodem/` as the source directory, and enables the USB composite device. |
 | `zimodem/` | Firmware sources, including the vendored `src/libssh2` tree. |
 
 The build does not require any additional apt packages beyond those already in the devcontainer image; PlatformIO downloads the ESP32 toolchain and Arduino framework on the first build.
 
-## USB CDC configuration
+## USB configuration
 
-The board definition already sets `-DARDUINO_USB_MODE=1`, which selects the ESP32-S3 USB Serial/JTAG peripheral ("Hardware CDC and JTAG") and keeps the USB IDs at `0x303A:0x1001`. On its own that only selects the USB controller mode; the application still has to opt in to using the USB port as `Serial`.
+The dongle is a USB composite device with two functions: a CDC (ACM) serial port for the modem, and a mass storage device for the microSD card. It enumerates as `303A:4003`. In download mode the chip's ROM bootloader still appears as `303A:1001`.
 
-`platformio.ini` adds:
+`platformio.ini` selects this with:
 
 ```ini
+build_unflags = -DARDUINO_USB_MODE=1
 build_flags =
-    -DARDUINO_USB_CDC_ON_BOOT=1
+    -DZIMODEM_USB_MSC=1
+    -DARDUINO_USB_MODE=0
+    -DARDUINO_USB_CDC_ON_BOOT=0
 ```
 
-With `ARDUINO_USB_CDC_ON_BOOT=1` and `ARDUINO_USB_MODE=1`:
+`ARDUINO_USB_MODE=0` uses the USB-OTG peripheral with the TinyUSB stack in the Arduino core, instead of the USB Serial/JTAG peripheral chosen by the board definition. `ARDUINO_USB_CDC_ON_BOOT=0` lets the firmware start USB itself, once both functions are ready.
 
-- the Arduino core's `Serial` object is the `HWCDC` USB CDC device (it enumerates as `/dev/ttyACM0` on Linux);
-- `Serial0` remains the UART0 `HardwareSerial` object used for the optional debug console;
-- the firmware's `pet2asc.h` defines `ZIMODEM_USB_CDC`, maps `HWSerial` to `Serial`, and maps `DBSerial` to `Serial0` for the USB CDC build;
-- `zimodem.ino` sizes the USB CDC RX/TX buffers, skips UART-only baud/format reconfiguration, and marks GPIO19/GPIO20 (USB D-/D+) as unavailable for Zimodem's `AT&S` pin control;
-- `serout.ino` does not call ESP32 UART hardware-flow-control APIs when the main port is USB CDC, and treats `ATF0`/RTS-CTS as always ready because the USB CDC link has no CTS/RTS pins.
+### Serial port
 
-The legacy UART1 pins (`GPIO15` RX, `GPIO16` TX) are not used by this build. The firmware still stores and reports the modem's baud-rate setting (default 1200) for protocol compatibility, but USB CDC carries its own line settings and ignores the physical baud rate. Any terminal baud rate (for example 115200) works.
+- `pet2asc.h` maps `HWSerial` to the TinyUSB CDC port and `DBSerial` to UART0.
+- The terminal must assert **DTR**. Output is discarded while no terminal has the port open with DTR on, so the start-up banner is usually missed; send `ATI` to see it again.
+- The modem's baud rate setting is still stored and reported, but USB ignores it. Opening the port at 1200 baud is safe and does not enter the bootloader.
+- There are no CTS/RTS pins, so RTS/CTS flow control is always ready. GPIO19/20 (USB D-/D+) are not available to `AT&S`.
 
-If you open the board definition in the Arduino IDE instead of PlatformIO, select **USB Mode: Hardware CDC and JTAG** and **USB CDC On Boot: Enabled** to match these flags.
+### SD card drive
+
+- `zusbmsc.ino` is the only code that uses the card. It passes raw sectors to the USB host and never mounts the card, so any filesystem works.
+- The slot uses 4-bit SDMMC: CLK 17, CMD 18, D0 16, D1 15, D2 48, D3 47. These pins are not available to `AT&S`.
+- Cards can be inserted and removed while running; a change is noticed within about 3 seconds. Eject the drive on the host first. An ejected card stays hidden until it is removed and reinserted, or the dongle is plugged in again.
+- USB full speed limits transfers to about 1 MB/s at best.
+- Anyone who plugs in the dongle can read the card.
+
+### Features turned off
+
+`ZIMODEM_USB_MSC` turns off `INCLUDE_SD_SHELL`, `INCLUDE_HOSTCM` and `INCLUDE_COMET64`, because two users of one card would corrupt it. That removes `AT+SHELL`, `AT+HOSTCM`, `AT+COMET64` and the X/Y/Zmodem, Kermit and Punter transfers. The source is unchanged. To go back to the serial-only device with those features compiled in, follow the comment in `platformio.ini`.
 
 ## Status display
 
@@ -53,7 +65,7 @@ The panel is constructed with an 80x160 native size and ST7735 offsets `26, 1, 2
 
 The dashboard is refreshed at most once per second, with an immediate redraw when connection state changes, and redraws only changed text regions. It shows Wi-Fi state and RSSI, SSID, IP address, the configured serial rate (`SER`, for example `SER 38400`), open link count, current mode, and time or uptime. The `SER` value is the stored Zimodem baud-rate setting; it does not change the USB CDC line rate.
 
-GPIOs 10-14 are removed from `pinSupport`, so `AT&S` cannot reassign the display pins. The generic SPI SD initialization is skipped in this build because the display occupies the SPI pins and GPIO14 (the generic SD chip-select); the board's actual microSD slot is wired to SD_MMC GPIO16-18 and is not yet mounted by Zimodem. The `INCLUDE_SD_SHELL` protocol features remain compiled. To disable the display at build time, remove `-DZIMODEM_DISPLAY=1`. To turn a compiled-in display off or back on at runtime, use `AT+DISPLAY=0` / `AT+DISPLAY=1` (query with `AT+DISPLAY?`, persist with `AT&W`).
+GPIOs 10-14 are removed from `pinSupport`, so `AT&S` cannot reassign the display pins. To disable the display at build time, remove `-DZIMODEM_DISPLAY=1`. To turn a compiled-in display off or back on at runtime, use `AT+DISPLAY=0` / `AT+DISPLAY=1` (query with `AT+DISPLAY?`, persist with `AT&W`).
 
 SSH support is enabled by `INCLUDE_SSH` in `zimodem.ino`; no extra PlatformIO flag is required. After flashing, an SSH connection can be checked with `ATDS"user:pass@hostname:22"` (the `S` modifier selects SSH).
 
@@ -86,7 +98,7 @@ The four images needed to flash the dongle are `bootloader.bin`, `partitions.bin
 
 `platformio.ini` pins `platform = espressif32@6.13.0` so the build stays on the Arduino-ESP32 2.0.17 API documented in `README`. Newer PlatformIO `espressif32` releases may use newer Arduino-ESP32 cores; do not upgrade the platform without verifying the Zimodem API calls and the `HWCDC`/USB CDC behavior.
 
-The build currently compiles with the existing upstream warnings (`-Wwrite-strings` string literal conversions and a few missing-return warnings); these are not new errors. A verified build in this container reports roughly 17% RAM and 18% flash usage (`firmware.bin` about 1.18 MB against the 16 MB flash partition table).
+The build currently compiles with the existing upstream warnings (`-Wwrite-strings` string literal conversions and a few missing-return warnings); these are not new errors. A verified build in this container reports roughly 21% RAM and 18% flash usage (`firmware.bin` about 1.18 MB against the 16 MB flash partition table).
 
 ## Flash the dongle
 
@@ -123,7 +135,7 @@ There are two flashing routes. Route A uses PlatformIO inside the devcontainer, 
    pio run -e esp32-s3-pocket-dongle -t upload --upload-port /dev/ttyACM0
    ```
 
-   The build uses esptool over the ESP32-S3 USB Serial/JTAG interface. If esptool cannot enter the download stub automatically, put the board in download mode manually: hold the **BOOT** button (GPIO0), press and release **RESET** (or replug USB while holding **BOOT**), then release **BOOT**. Run the upload command while the board is in download mode. After flashing, reset or power-cycle the dongle; the `/dev/ttyACM0` node should briefly disappear and return as the Zimodem application enumerates.
+   The running firmware cannot be reset into download mode over USB, so do it by hand **before** uploading: unplug the dongle, hold **BOOT** (GPIO0) while plugging it back in, then release it. The port name may change. After flashing, unplug and replug the dongle to start Zimodem.
 
 ### Flashing route B: copy the images to a macOS or Windows host
 
@@ -161,7 +173,7 @@ If `py` is not found, install Python 3 from <https://www.python.org/downloads/> 
 
 #### 3. Find the serial port
 
-Plug the dongle into the host, not just the container.
+Hold **BOOT** while plugging the dongle into the host, then release it. This starts download mode, which is needed for flashing.
 
 - **macOS:** run `ls /dev/cu.*` and look for something like `/dev/cu.usbmodem1101` or `/dev/cu.usbserial-1234`.
 - **Windows:** open Device Manager → **Ports (COM & LPT)** and note the port, for example `COM10`. In PowerShell you can also run `[System.IO.Ports.SerialPort]::GetPortNames()`.
@@ -192,7 +204,7 @@ Change into the `firmware-for-host` folder on the host and run the command for y
   0x10000 firmware.bin
 ```
 
-The `--flash_mode dio` flag is required for the verified N16R8 board: the runtime image uses QIO/OPI memory, but the serial write must be DIO. Do not change it to `qio`. This rewrites only the firmware regions; it does not erase the NVS/SPIFFS configuration area. Success looks like `Hash of data verified` for each of the four files, followed by a reset. If the board does not enter the bootloader automatically, put it in download mode with **BOOT** + **RESET** as described in route A, flash again, then reset.
+The `--flash_mode dio` flag is required for the verified N16R8 board: the runtime image uses QIO/OPI memory, but the serial write must be DIO. Do not change it to `qio`. This rewrites only the firmware regions; it does not erase the NVS/SPIFFS configuration area. Success looks like `Hash of data verified` for each of the four files, followed by a reset. Unplug and replug the dongle afterwards to start Zimodem.
 
 ### Open the serial console
 
@@ -202,7 +214,7 @@ After flashing by either route, reset or power-cycle the dongle. From inside the
 pio device monitor --port /dev/ttyACM0
 ```
 
-`pio device monitor` is configured with `monitor_speed = 115200`, `monitor_dtr = 0`, and `monitor_rts = 0` in `platformio.ini`; keeping DTR/RTS deasserted avoids resetting the board merely by opening the port. USB CDC ignores the baud rate, so 115200 (or any other rate) is fine. Press `Ctrl-C` to exit the monitor. Close the monitor before running another upload.
+`pio device monitor` is configured with `monitor_speed = 115200`, `monitor_dtr = 1`, and `monitor_rts = 0` in `platformio.ini`; the modem only sends output while DTR is asserted. USB CDC ignores the baud rate, so 115200 (or any other rate) is fine. Press `Ctrl-C` to exit the monitor. Close the monitor before running another upload.
 
 On any Linux machine the dongle is plugged into, it appears as `/dev/ttyACM0`. Use a terminal program as that machine's user (ensure you are in `dialout` or otherwise have read/write access), for example:
 
@@ -242,9 +254,11 @@ No `pio run -t uploadfs` step is required: Zimodem formats and initializes its S
 - **Build fails before compiling, with package download errors:** the first `pio run` needs network access to download the ESP32 platform packages. Re-run once network access is available; subsequent builds use `~/.platformio`.
 - **No `/dev/ttyACM0`:** verify the cable supports data, check `dmesg` on the host, and confirm the dongle is not held in reset. If the host sees `/dev/ttyUSB0` instead, the board is using a USB-UART bridge rather than the native S3 USB port; use the path that appears. Confirm `/dev` visibility inside the privileged container as described above.
 - **Permission denied on `/dev/ttyACM0`:** see the serial-permissions step above; the container's `dialout` GID may not match the host's device GID.
-- **`pio device monitor` shows nothing or the board resets when opening the port:** close any other program holding the port (including another monitor, ModemManager, or brltty), and if needed run `pio device monitor` with DTR/RTS deasserted (already configured in `platformio.ini`) or use `picocom --lower-rts --lower-dtr`. Opening ModemManager-probed devices can also cause it to send commands; add a udev rule or stop ModemManager while testing.
-- **Upload cannot connect:** manually enter download mode with BOOT + RESET as described above, check `/dev/ttyACM0` remains present, and try a lower upload speed (`-e esp32-s3-pocket-dongle` with `upload_speed = 115200` temporarily) or a different USB cable/port.
+- **`pio device monitor` shows nothing:** make sure the terminal asserts DTR (already configured in `platformio.ini`), send `ATI`, and close any other program holding the port (including another monitor, ModemManager, or brltty). ModemManager can also send commands to the modem; add a udev rule or stop it while testing.
+- **No SD card drive:** reinsert the card and wait a few seconds. An ejected card stays hidden until it is removed or the dongle is plugged in again. The debug console on UART0 (GPIO43, 115200 baud) reports when a card is ready, removed, or fails.
+- **Drive slow, disappearing or not opening:** uncomment the three `ZIMODEM_USB_TRACE` lines in `platformio.ini` and rebuild. `AT+USBTRACE` then lists the drive's recent commands, card start-up attempts and errors. Run it before unplugging, as the trace is lost on restart.
+- **Upload cannot connect:** enter download mode by holding BOOT while plugging in, as described above, check `/dev/ttyACM0` remains present, and try a lower upload speed (`-e esp32-s3-pocket-dongle` with `upload_speed = 115200` temporarily) or a different USB cable/port.
 - **`tools/pack-firmware.sh` reports missing build output:** run `pio run` first. If it reports `boot_app0.bin` missing, run `pio run` so PlatformIO installs the Arduino core package, or set `PLATFORMIO_CORE_DIR` if your PlatformIO packages live somewhere other than `~/.platformio`.
-- **No Zimodem response after flashing:** confirm the build actually included USB CDC support (`pio run` output contains `Using USB CDC serial port` in `strings .pio/build/esp32-s3-pocket-dongle/firmware.bin`), and that `platformio.ini` still passes `-DARDUINO_USB_CDC_ON_BOOT=1`. Without that flag the firmware builds and runs but sends its modem traffic to UART1 GPIO15/16 rather than the USB port.
+- **No Zimodem response after flashing:** unplug and replug the dongle to leave download mode, and confirm that `platformio.ini` still passes the USB flags listed above.
 - **Baud-rate or flow-control commands:** `ATB`/`AT&Kn`/`ATF0` settings are recorded by Zimodem, but USB CDC ignores the physical baud rate and has no CTS/RTS pins; RTS/CTS flow control is effectively always ready in this build.
 - **Wi-Fi credentials not sticking:** settings are stored only after `AT&W`; check that the dongle is not resetting due to power or USB issues, and use `ATI3` to verify the saved connection.

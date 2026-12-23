@@ -78,7 +78,8 @@ enum ConfigOptions
   CFG_S62_TELNET=38,
   CFG_S63_HANGUP=39,
   CFG_ALTOPMODE=40,
-  CFG_LAST=40
+  CFG_DISPLAY=41,
+  CFG_LAST=41
 };
 
 const ConfigOptions v2HexCfgs[] = {

@@ -215,6 +215,7 @@ void ZCommand::setConfigDefaults()
   machineState = stateMachine;
   termType = DEFAULT_TERMTYPE;
   busyMsg = DEFAULT_BUSYMSG;
+  zdisplaySetEnabled(true);
 #if SUPPORT_LED_PINS
   if(pinSupport[DEFAULT_PIN_AA])
   {
@@ -404,7 +405,7 @@ bool ZCommand::reSaveConfig(int retries)
   f.printf("%s,%s,%s,",zclockFormathex.c_str(),zclockHosthex.c_str(),hostnamehex.c_str());
   f.printf("%d,%s,%s,",printMode.getTimeoutDelayMs(),printSpechex.c_str(),termTypehex.c_str());
   f.printf("%s,%s,%s,%s,",staticIPstr.c_str(),staticDNSstr.c_str(),staticGWstr.c_str(),staticSNstr.c_str());
-  f.printf("%s,%d,%d,%d",busyMsghex.c_str(),telnetSupport,streamMode.getHangupType(),altOpMode);
+  f.printf("%s,%d,%d,%d,%d",busyMsghex.c_str(),telnetSupport,streamMode.getHangupType(),altOpMode,zdisplayIsEnabled()?1:0);
   f.close();
   delay(500);
   if(SPIFFS.exists(CONFIG_FILE))
@@ -565,6 +566,10 @@ void ZCommand::setOptionsFromSavedConfig(String configArguments[])
     altOpMode = (OpModes)atoi(configArguments[CFG_ALTOPMODE].c_str());
     setAltOpModeAdjustments();
   }
+  if(configArguments[CFG_DISPLAY].length()>0)
+    zdisplaySetEnabled(atoi(configArguments[CFG_DISPLAY].c_str()) != 0);
+  else
+    zdisplaySetEnabled(true);
   updateAutoAnswer();
 }
 
@@ -3048,6 +3053,37 @@ ZResult ZCommand::doSerialCommand()
             result = (ping(host) >= 0 )? ZOK : ZERROR;
         }
 #  endif
+        else
+        if(strstr((const char *)vbuf,"display")== (char *)vbuf)
+        {
+# if ZIMODEM_DISPLAY
+          const char *arg = (const char *)vbuf + 7;
+          if(*arg == '=')
+            arg++;
+          if((*arg == 0) || (strcmp(arg,"?")==0))
+          {
+            serial.prints(zdisplayIsEnabled() ? "ON" : "OFF");
+            serial.prints(EOLN);
+            result = ZOK;
+          }
+          else
+          if((strcmp(arg,"1")==0) || (strcmp(arg,"on")==0))
+          {
+            zdisplaySetEnabled(true);
+            result = ZOK;
+          }
+          else
+          if((strcmp(arg,"0")==0) || (strcmp(arg,"off")==0))
+          {
+            zdisplaySetEnabled(false);
+            result = ZOK;
+          }
+          else
+            result = ZERROR;
+# else
+          result = ZERROR;
+# endif
+        }
         else
         if((strstr((const char *)vbuf,"print")==(char *)vbuf)||(strstr((const char *)vbuf,"PRINT")==(char *)vbuf))
             result = printMode.switchTo((char *)vbuf+5,vlen-5,serial.isPetsciiMode());

@@ -38,6 +38,8 @@ Upon initialization, or any time the ESP module is reset, the modem will display
 
 **AT+PING:** To check if your wifi is connected and DNS resolution is working, try AT+PING"google.com".  An OK means a response was received.
 
+**AT+DISPLAY:** When built with display support (`-DZIMODEM_DISPLAY`), `AT+DISPLAY=0` turns the status display off, `AT+DISPLAY=1` turns it on, and `AT+DISPLAY?` reports the current state. Use `AT&W` to save the setting across reboots.
+
 **AT+COMET64:** For modems with SD-cards, this puts the modem into 2400 bps, CSIP protocol mode for reading/writing directly to the card (for V-1541). +++ to exit.
 
 **AT+HOSTCM:** For modems with SD-cards, this puts the modem into HOSTCM protocol mode for reading/writing directly to the card (for Commodore SupetPET SP9000). +++ to exit.

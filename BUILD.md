@@ -53,7 +53,7 @@ The panel is constructed with an 80x160 native size and ST7735 offsets `26, 1, 2
 
 The dashboard is refreshed at most once per second, with an immediate redraw when connection state changes, and redraws only changed text regions. It shows Wi-Fi state and RSSI, SSID, IP address, the configured serial rate (`SER`, for example `SER 38400`), open link count, current mode, and time or uptime. The `SER` value is the stored Zimodem baud-rate setting; it does not change the USB CDC line rate.
 
-GPIOs 10-14 are removed from `pinSupport`, so `AT&S` cannot reassign the display pins. The generic SPI SD initialization is skipped in this build because the display occupies the SPI pins and GPIO14 (the generic SD chip-select); the board's actual microSD slot is wired to SD_MMC GPIO16-18 and is not yet mounted by Zimodem. The `INCLUDE_SD_SHELL` protocol features remain compiled. To disable the display, remove `-DZIMODEM_DISPLAY=1`.
+GPIOs 10-14 are removed from `pinSupport`, so `AT&S` cannot reassign the display pins. The generic SPI SD initialization is skipped in this build because the display occupies the SPI pins and GPIO14 (the generic SD chip-select); the board's actual microSD slot is wired to SD_MMC GPIO16-18 and is not yet mounted by Zimodem. The `INCLUDE_SD_SHELL` protocol features remain compiled. To disable the display at build time, remove `-DZIMODEM_DISPLAY=1`. To turn a compiled-in display off or back on at runtime, use `AT+DISPLAY=0` / `AT+DISPLAY=1` (query with `AT+DISPLAY?`, persist with `AT&W`).
 
 SSH support is enabled by `INCLUDE_SSH` in `zimodem.ino`; no extra PlatformIO flag is required. After flashing, an SSH connection can be checked with `ATDS"user:pass@hostname:22"` (the `S` modifier selects SSH).
 

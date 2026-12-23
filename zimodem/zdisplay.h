@@ -29,9 +29,13 @@
 
 void zdisplayBegin();
 void zdisplayTick(bool force = false);
+bool zdisplayIsEnabled();
+void zdisplaySetEnabled(bool enabled);
 #else
 inline void zdisplayBegin() {}
 inline void zdisplayTick(bool force = false) { (void)force; }
+inline bool zdisplayIsEnabled() { return false; }
+inline void zdisplaySetEnabled(bool enabled) { (void)enabled; }
 #endif
 
 #endif

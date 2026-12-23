@@ -38,6 +38,7 @@ static bool zdisplayInitAttempted = false;
 static bool zdisplayReady = false;
 static unsigned long zdisplayLastMs = 0;
 static bool zdisplayFirstDraw = true;
+static bool zdisplayEnabled = true;
 
 static bool zdisplayHeaderDrawn = false;
 static char zdisplayLastHeader[48];
@@ -283,6 +284,31 @@ static void zdisplayDrawField(int index, int y, const char *label, const char *v
   zdisplayFieldDrawn[index] = true;
 }
 
+bool zdisplayIsEnabled()
+{
+  return zdisplayEnabled;
+}
+
+void zdisplaySetEnabled(bool enabled)
+{
+  if(zdisplayEnabled == enabled)
+    return;
+  zdisplayEnabled = enabled;
+  if(!zdisplayReady)
+    return;
+  if(!zdisplayEnabled)
+  {
+    zdisplayGfx->fillScreen(ZD_COLOR_BLACK);
+    return;
+  }
+  memset(zdisplayLastHeader, 0, sizeof(zdisplayLastHeader));
+  memset(zdisplayFieldDrawn, 0, sizeof(zdisplayFieldDrawn));
+  memset(zdisplayLastField, 0, sizeof(zdisplayLastField));
+  zdisplayHeaderDrawn = false;
+  zdisplayFirstDraw = true;
+  zdisplayLastMs = 0;
+}
+
 void zdisplayBegin()
 {
   if(zdisplayInitAttempted)
@@ -319,7 +345,7 @@ void zdisplayBegin()
 
 void zdisplayTick(bool force)
 {
-  if(!zdisplayReady)
+  if((!zdisplayReady) || (!zdisplayEnabled))
     return;
   unsigned long now = millis();
   if(!force && ((unsigned long)(now - zdisplayLastMs) < ZD_REFRESH_MS))

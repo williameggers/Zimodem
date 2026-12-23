@@ -1,0 +1,66 @@
+name: Build firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('platformio.ini', 'boards/*.json') }}
+          restore-keys: |
+            ${{ runner.os }}-platformio-
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install platformio==6.2.0 esptool==4.11.0
+
+      - name: Build firmware
+        run: pio run -e esp32-s3-pocket-dongle
+
+      - name: Package firmware
+        run: bash tools/pack-firmware.sh
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zimodem-pocket-dongle-firmware
+          path: firmware-for-host/
+
+      - name: Prepare release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          mkdir -p release
+          cp firmware-for-host/zimodem-pocket-dongle-merged.bin "release/zimodem-pocket-dongle-${tag}.bin"
+          cp firmware-for-host.zip "release/zimodem-pocket-dongle-${tag}-flash-files.zip"
+          (cd release && sha256sum "zimodem-pocket-dongle-${tag}.bin" "zimodem-pocket-dongle-${tag}-flash-files.zip" > SHA256SUMS)
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+          else
+            gh release create "$tag" release/* --title "$tag" --generate-notes
+          fi

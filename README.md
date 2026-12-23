@@ -19,6 +19,22 @@ The resulting device can provide networking to retro systems such as the **RGL T
 
 Because the USB host owns the SD card in this configuration, the SD-card features (`AT+SHELL`, `AT+HOSTCM`, `AT+COMET64`, and the X/Y/Zmodem, Kermit, and Punter transfers) are compiled out so two users cannot corrupt the card. The remaining Zimodem features, including SLIP, PPP, Telnet, and SSH, work normally over the USB CDC serial port.
 
+## Download Firmware
+
+Prebuilt firmware is attached to the [latest GitHub release](../../releases/latest). Each tagged release provides:
+
+- `zimodem-pocket-dongle-<tag>.bin` — a single merged image ready to flash at address `0x0`
+- `zimodem-pocket-dongle-<tag>-flash-files.zip` — the four individual images (`bootloader.bin`, `partitions.bin`, `boot_app0.bin`, `firmware.bin`) for route B in [BUILD.md](BUILD.md)
+- `SHA256SUMS` — checksums for the release downloads
+
+Put the dongle into download mode by holding **BOOT** while plugging it in, then flash the merged image with esptool:
+
+```bash
+python -m esptool --chip esp32s3 --port /dev/ttyACM0 write_flash 0x0 zimodem-pocket-dongle-<tag>.bin
+```
+
+Replace `/dev/ttyACM0` with the port shown on your system (`/dev/cu.usbmodem...` on macOS or `COM10` on Windows). After flashing, unplug and replug the dongle to start Zimodem. Building and packaging locally is covered in [BUILD.md](BUILD.md).
+
 ## Intro
 
 This firmware code provides an api for communication between a serial terminal and the ESP8266 or ESP32.  It simulates the old-style Hayes "AT" commands, so that the ESP8266 appears to the terminal as if it were a Hayes modem.  These "AT" commands may then be issued to the ESP8266 in order to force it to connect to a wireless access point, and from there to make one or more manageable connections to the internet.  It also includes a streaming serial "telnet" mode, and server/port listener capabilities.

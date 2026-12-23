@@ -149,9 +149,9 @@ Inside the container, from the repository root, run:
 tools/pack-firmware.sh
 ```
 
-It copies `bootloader.bin`, `partitions.bin`, and `firmware.bin` from `.pio/build/esp32-s3-pocket-dongle/`, adds `boot_app0.bin` from the Arduino core in `~/.platformio`, and creates `firmware-for-host/` and `firmware-for-host.tar.gz` next to it. Run `pio run` first, or it will tell you the build is missing. Both generated paths are gitignored.
+It copies `bootloader.bin`, `partitions.bin`, and `firmware.bin` from `.pio/build/esp32-s3-pocket-dongle/`, adds `boot_app0.bin` from the Arduino core in `~/.platformio`, builds the merged single-file image `zimodem-pocket-dongle-merged.bin`, and writes `SHA256SUMS`. It then packages the folder as `firmware-for-host.zip` and `firmware-for-host.tar.gz` next to it. Run `pio run` first, or it will tell you the build is missing. The script uses `esptool` (from Python or PlatformIO's bundled `tool-esptoolpy`); install it with `pip install esptool` if neither is available. All generated paths are gitignored.
 
-For a local VS Code dev container, the workspace folder is shared with the host, so `firmware-for-host/` is already in the same folder on your computer — open it in a host terminal. If the container is remote (for example GitHub Codespaces), right-click `firmware-for-host.tar.gz` in VS Code's Explorer, choose **Download...**, and unpack it on the host before continuing.
+For a local VS Code dev container, the workspace folder is shared with the host, so `firmware-for-host/` is already in the same folder on your computer — open it in a host terminal. If the container is remote (for example GitHub Codespaces), right-click `firmware-for-host.zip` (or `firmware-for-host.tar.gz`) in VS Code's Explorer, choose **Download...**, and unpack it on the host before continuing.
 
 #### 2. Install esptool on the host
 
@@ -204,7 +204,7 @@ Change into the `firmware-for-host` folder on the host and run the command for y
   0x10000 firmware.bin
 ```
 
-The `--flash_mode dio` flag is required for the verified N16R8 board: the runtime image uses QIO/OPI memory, but the serial write must be DIO. Do not change it to `qio`. This rewrites only the firmware regions; it does not erase the NVS/SPIFFS configuration area. Success looks like `Hash of data verified` for each of the four files, followed by a reset. Unplug and replug the dongle afterwards to start Zimodem.
+The `--flash_mode dio` flag is required for the verified N16R8 board: the runtime image uses QIO/OPI memory, but the serial write must be DIO. Do not change it to `qio`. This rewrites only the firmware regions; it does not erase the NVS/SPIFFS configuration area. Success looks like `Hash of data verified` for each of the four files, followed by a reset. The folder also includes `zimodem-pocket-dongle-merged.bin`, a combined image built with DIO/16MB settings that can be flashed at address `0x0` instead of the four separate files. Unplug and replug the dongle afterwards to start Zimodem.
 
 ### Open the serial console
 

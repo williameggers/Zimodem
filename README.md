@@ -1,8 +1,23 @@
 # Zimodem 4.0
 
+![ZiModem running on a GNPE Pocket Dongle S3](zimodem-pocket-dongle.jpg)
+
 (C)2016-2026 Bo Zimmerman  
 Please read the [LICENSE](LICENSE) file for license information.  
 Please read the [NOTICE](NOTICE) file for credits information.
+
+## About This Fork: GNPE Pocket Dongle S3
+
+This fork introduces Zimodem to the **GNPE Pocket Dongle S3 (ESP32-S3 N16R8)** available from AliExpress. The modifications turn the dongle into a self-contained Wi-Fi modem that presents itself over its USB port as a USB composite device:
+
+- **USB CDC (ACM) modem serial port**: Zimodem's AT command interface runs over the ESP32-S3 native USB port instead of a UART header, so no USB-to-serial adapter or extra wiring is needed.
+- **USB mass storage**: the dongle's on-board TF/microSD card slot is exposed to the USB host as a removable drive. The firmware passes raw sectors to the host and does not mount the card, so any filesystem can be used.
+- **On-board 80x160 LCD status display**: the dongle's 0.96-inch ST7735 screen is used to show useful ZiModem information, including Wi-Fi state and RSSI, SSID, IP address, configured serial rate, open link count, current mode, and time. It is enabled in the PlatformIO build and can be toggled at runtime with `AT+DISPLAY`.
+- **Reproducible PlatformIO build**: a development container, custom ESP32-S3 N16R8 board definition, and pinned dependencies build the firmware for this board; see [BUILD.md](BUILD.md) for build, flashing, and troubleshooting instructions.
+
+The resulting device can provide networking to retro systems such as the **RGL TheA1200**: Zimodem supports SLIP and PPP modes for IP networking, as well as Telnet and SSH BBS connection modes. The USB mass-storage drive complements this by making it easy to store configuration files and disk images for terminal operations and related activities.
+
+Because the USB host owns the SD card in this configuration, the SD-card features (`AT+SHELL`, `AT+HOSTCM`, `AT+COMET64`, and the X/Y/Zmodem, Kermit, and Punter transfers) are compiled out so two users cannot corrupt the card. The remaining Zimodem features, including SLIP, PPP, Telnet, and SSH, work normally over the USB CDC serial port.
 
 ## Intro
 
@@ -12,17 +27,29 @@ The default baud rate that the firmware establishes is 1200.  Be sure to use the
 
 ## Building
 
+### ESP32-S3 Pocket Dongle S3 (PlatformIO)
+
+This fork includes a PlatformIO project for the GNPE Pocket Dongle S3 (ESP32-S3 N16R8). The default `esp32-s3-pocket-dongle` environment builds Zimodem with the USB CDC modem port, the USB mass-storage SD-card drive, and the on-board ST7735 status display. From the repository root:
+
+```bash
+pio run
+```
+
+PlatformIO pins `espressif32@6.13.0` (Arduino-ESP32 2.0.17) and downloads the toolchain and framework on the first build. See [BUILD.md](BUILD.md) for development-container setup, Linux/macOS/Windows flashing routes, USB and pin details, feature trade-offs, and troubleshooting. The relevant build options are in `platformio.ini`; the display, USB mass-storage, and USB trace behavior can be adjusted with the `ZIMODEM_DISPLAY`, `ZIMODEM_USB_MSC`, and `ZIMODEM_USB_TRACE` build flags.
+
+### Arduino IDE (ESP8266 and ESP32)
+
 To build this firmware for the ESP-01 or ESP-12, I used the Arduino IDE rev1.8.10 with the 2.7.4 Arduino ESP8266 libraries using the Generic ESP8266 Module.  Versions newer than 2.7.4 may not work.  Install the libraries from the Boards Manager using http://arduino.esp8266.com/stable/package_esp8266com_index.json. Both versions of the firmware are built with SPIFFS enabled.  On the ESP8266, I used settings of 1M/160k, but you may want to alter that depending on your hardware and needs. 
 
 To build this firmware for the ESP-32, I also used the Arduino IDE rev 1.8.10 with the Arduino ESP32 Dev Module installed from the board manager * , with the following settings: QIO, 8MB, 80MHZ, 921600, NONE, Avrisp Mk II **.*, and 3MB App space.  Currently on library version 2.0.17.
 
 > **Note:** Before you build, you'll want to go through the file `zimodem.ino` and configure the various `#define`s to reflect hardware pin assignments and features. These especially include: `INCLUDE_IRCC`, `SUPPORT_LED_PINS`, `INCLUDE_SD_SHELL`, `INCLUDE_OTH_UPDATES`, `DEFAULT_BAUD_RATE`, `PIN_FACTORY_RESET`, all the various `DEFAULT_PIN_*` assignments for your hardware, `INCLUDE_SSH`, and `MAX_PIN_NO`. In addition, at the top of `pet2asc.h` is where the default main and debug UARTs are assigned (`MAIN_UART_NUM`). Make sure those reflect your wiring as well.
 
-For the PlatformIO command-line build in the development container, including the ESP32-S3 Pocket Dongle USB CDC (ACM) serial configuration, see BUILD.md.
-
 ## Using
 
 Upon initialization, or any time the ESP module is reset, the modem will display its version, and some information about the host hardware, and then read a configuration file from the internal SPIFFS to re-establish the previously set baud rate, and to attempt to re-connect to the previously connected wireless router.  The first time it is run, the firmware will set a baud rate of 1200 and display INITALIZED to let you know that no previous wifi configuration was found.  Once the serial terminal displays READY, it is ready to receive commands.  
+
+**Pocket Dongle USB serial:** The USB CDC port appears as `/dev/ttyACM0` on Linux (or the equivalent port on other hosts). The terminal must assert DTR to receive output; if the startup banner was missed, send `ATI`. USB ignores the configured baud rate, so any terminal rate (for example 115200) works. There are no CTS/RTS pins, so RTS/CTS flow control is treated as always ready; XON/XOFF flow control can still be used. See [BUILD.md](BUILD.md) for details.
 
 **AT+CONFIG:** The first command you'll probably want to enter is used to connect to a wireless router, and set your flow control and other command mode settings.  
 
@@ -34,15 +61,17 @@ Upon initialization, or any time the ESP module is reset, the modem will display
 
 **AT+IRC:** If you want to chat on IRC, enter AT+IRC, enter a nickname and a irc host as a phone number entry, then /join channels, chat, or /quit.
 
-**AT+SHELL:** ESP32 Modem users with SD-cards can enter AT+SHELL to get a shell command prompt.  Enter ? to get a list of shell commands.  Not available in the Pocket Dongle USB drive build; see BUILD.md.
+**AT+SHELL:** ESP32 Modem users with SD-cards can enter AT+SHELL to get a shell command prompt.  Enter ? to get a list of shell commands.  Compiled out in the Pocket Dongle USB drive build because the USB host owns the SD card; see [BUILD.md](BUILD.md).
 
 **AT+PING:** To check if your wifi is connected and DNS resolution is working, try AT+PING"google.com".  An OK means a response was received.
 
 **AT+DISPLAY:** When built with display support (`-DZIMODEM_DISPLAY`), `AT+DISPLAY=0` turns the status display off, `AT+DISPLAY=1` turns it on, and `AT+DISPLAY?` reports the current state. Use `AT&W` to save the setting across reboots.
 
-**AT+COMET64:** For modems with SD-cards, this puts the modem into 2400 bps, CSIP protocol mode for reading/writing directly to the card (for V-1541). +++ to exit.  Not available in the Pocket Dongle USB drive build; see BUILD.md.
+**AT+USBTRACE:** When the firmware is built with `-DZIMODEM_USB_TRACE=1` (off by default; see [BUILD.md](BUILD.md)), this prints the USB mass-storage drive's recent commands, timing, and card errors. The trace is lost when the dongle restarts.
 
-**AT+HOSTCM:** For modems with SD-cards, this puts the modem into HOSTCM protocol mode for reading/writing directly to the card (for Commodore SupetPET SP9000). +++ to exit.  Not available in the Pocket Dongle USB drive build; see BUILD.md.
+**AT+COMET64:** For modems with SD-cards, this puts the modem into 2400 bps, CSIP protocol mode for reading/writing directly to the card (for V-1541). +++ to exit.  Compiled out in the Pocket Dongle USB drive build because the USB host owns the SD card; see [BUILD.md](BUILD.md).
+
+**AT+HOSTCM:** For modems with SD-cards, this puts the modem into HOSTCM protocol mode for reading/writing directly to the card (for Commodore SupetPET SP9000). +++ to exit.  Compiled out in the Pocket Dongle USB drive build because the USB host owns the SD card; see [BUILD.md](BUILD.md).
 
 **AT+1650, 1660, 1670:** Puts the modem into a emulation mode for Commodore 1650, 1660, and 1670.  Changes baud rates accordingly.  Use AT&L or AT&F to clear emulation settings.
 
@@ -202,7 +231,7 @@ The command set is as follows (not case sensitive):
 
 - `AT&H`: Shows a help file from the web, or brief help otherwise.  Use &H6502 to reiforce web download.
 - `AT&L`: Reloads the saved configuration.
-- `AT&W`: Saves the current configuration: WiFi settings(ATW), baud rate (ATB), end of line (ATR) settings, flow control (ATF), echo mode (ATE), extended responses (ATX), verbose responses (ATV), quiet responses (ATQ), PETSCII mode (AT&P1), pin statuses (ATS46 - S58), Rings (ATS0), Listener Stream-mode (ATS41), and Listener restore (ATS60), printer spec (AT+PRINT), the busy message,  telnet (S62), hangup mode (S63), and operating mode (AT+16xx).
+- `AT&W`: Saves the current configuration: WiFi settings(ATW), baud rate (ATB), end of line (ATR) settings, flow control (ATF), echo mode (ATE), extended responses (ATX), verbose responses (ATV), quiet responses (ATQ), PETSCII mode (AT&P1), pin statuses (ATS46 - S58), Rings (ATS0), Listener Stream-mode (ATS41), and Listener restore (ATS60), printer spec (AT+PRINT), the busy message,  telnet (S62), hangup mode (S63), display enabled state (AT+DISPLAY), and operating mode (AT+16xx).
 - `AT&F`: Restores the modem to factory default settings.  Use &F86 to reformat the SPIFFS.
 - `AT&On`: n is 1 to turn on internal serial-reception log, n is 0 to turn off or view a previously turned-on log, n is 88 to turn on ESP32 debug port.
 - `AT&U`: Checks the firmware home page to see if a new version is available.

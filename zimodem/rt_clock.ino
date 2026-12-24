@@ -533,6 +533,44 @@ bool RealTimeClock::setTimeZone(String str)
   return false;
 }
 
+bool RealTimeClock::isValidTimeZone(String str)
+{
+  str.toUpperCase();
+  if(str.length()==0)
+    return false;
+  for(int i=0;i<243;i++)
+  {
+    for(int s=0;s<=str.length();s++)
+    {
+      char c=pgm_read_byte_near(&(TimeZones[i][0][s]));
+      if(s==str.length())
+      {
+        if(c==0)
+          return true;
+      }
+      else
+      if((c==0)||(c != str[s]))
+        break;
+    }
+  }
+  return false;
+}
+
+String RealTimeClock::getTimeZoneName()
+{
+  String z="";
+  if((tzCode < 0) || (tzCode >= 243))
+    return z;
+  char s=0;
+  char c=pgm_read_byte_near(&(TimeZones[tzCode][0][s]));
+  while(c != 0)
+  {
+    z += c;
+    c=pgm_read_byte_near(&(TimeZones[tzCode][0][++s]));
+  }
+  return z;
+}
+
 String RealTimeClock::getFormat()
 {
   return format;

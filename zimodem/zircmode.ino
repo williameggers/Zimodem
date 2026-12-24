@@ -248,10 +248,18 @@ void ZIRCMode::doIRCCommand()
     {
       if(cmd.length()==0)
       {
-        serial.printf("%sPhonebook entry added.%s%s",EOLNC,EOLNC,EOLNC);
         PhoneBookEntry *entry = new PhoneBookEntry(lastNumber,lastAddress.c_str(),lastOptions.c_str(),lastNotes.c_str());
-        PhoneBookEntry::savePhonebook();
-        currState=ZIRCMENU_MAIN;
+        (void)entry;
+        if(!PhoneBookEntry::savePhonebook())
+        {
+          PhoneBookEntry::loadPhonebook();
+          serial.printf("%sFailed to save phonebook entry.%s%s",EOLNC,EOLNC,EOLNC);
+        }
+        else
+        {
+          serial.printf("%sPhonebook entry added.%s%s",EOLNC,EOLNC,EOLNC);
+          currState=ZIRCMENU_MAIN;
+        }
       }
       else
       {

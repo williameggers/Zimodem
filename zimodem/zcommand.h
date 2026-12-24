@@ -21,6 +21,8 @@ static const char *CONFIG_FILE     = "/zconfig_v2.txt";
 #define DEFAULT_TERMTYPE "Zimodem"
 #define DEFAULT_BUSYMSG "\r\nBUSY\r\n7\r\n"
 
+class ZWebServer;
+
 static void parseHostInfo(uint8_t *vbuf, char **hostIp, int *port, char **username, char **password);
 static bool validateHostInfo(uint8_t *vbuf);
 
@@ -79,7 +81,11 @@ enum ConfigOptions
   CFG_S63_HANGUP=39,
   CFG_ALTOPMODE=40,
   CFG_DISPLAY=41,
-  CFG_LAST=41
+  CFG_WEBSERVER_ENABLED=42,
+  CFG_WEBSERVER_PORT=43,
+  CFG_WEBSERVER_SALT=44,
+  CFG_WEBSERVER_HASH=45,
+  CFG_LAST=45
 };
 
 const ConfigOptions v2HexCfgs[] = {
@@ -112,6 +118,7 @@ class ZCommand : public ZMode
   friend class WiFiClientNode;
   friend class ZConfig;
   friend class ZBrowser;
+  friend class ZWebServer;
 #if INCLUDE_IRCC
   friend class ZIRCMode;
 #endif
@@ -156,6 +163,12 @@ class ZCommand : public ZMode
     int             lastPulseState       = DEFAULT_OTH_INACTIVE;
     unsigned int    pulseWork            = 0;
     String          pulseBuf             = "";
+    bool            webServerEnabled     = false;
+    int             webServerPort        = 80;
+    String          webPasswordSalt      = "";
+    String          webPasswordHash      = "";
+    bool            webPassPrompt        = false;
+    bool            webPassSkipLF        = false;
 
     byte CRC8(const byte *data, byte len);
 
@@ -201,6 +214,9 @@ class ZCommand : public ZMode
     ZResult doInfoCommand(int vval, uint8_t *vbuf, int vlen, bool isNumber);
     ZResult doWebStream(int vval, uint8_t *vbuf, int vlen, bool isNumber, const char *filename, bool cache);
     ZResult doTimeZoneSetupCommand(int vval, uint8_t *vbuf, int vlen, bool isNumber);
+    ZResult doWebServerCommand(uint8_t *vbuf, int vlen);
+    void startWebPasswordPrompt();
+    void handleWebPasswordLine();
 #if INCLUDE_OTH_UPDATES
     ZResult doUpdateFirmware(int vval, uint8_t *vbuf, int vlen, bool isNumber);
 #endif

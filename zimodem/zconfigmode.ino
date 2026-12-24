@@ -41,10 +41,168 @@ void ZConfig::switchTo()
   lastDNS=(staticDNS != null)?*staticDNS:IPAddress(192,168,0,1);
   lastGW=(staticGW != null)?*staticGW:IPAddress(192,168,0,1);
   lastSN=(staticSN != null)?*staticSN:IPAddress(255,255,255,0);
+#if INCLUDE_WEBSERVER
+  webEnabledDraft=commandMode.webServerEnabled;
+  webPortDraft=commandMode.webServerPort;
+  webPasswordChanged=false;
+  webPasswordSetDraft=false;
+  webSkipNextLF=false;
+  clearWebPasswordDraft();
+  commandMode.webPassPrompt=false;
+  commandMode.webPassSkipLF=false;
+#endif
+}
+
+void ZConfig::clearWebPasswordDraft()
+{
+  for(unsigned int i=0; i<webPasswordDraft.length(); i++)
+    webPasswordDraft.setCharAt(i,0);
+  webPasswordDraft="";
+}
+
+bool ZConfig::webPortConflicts(int port, bool includePlanned)
+{
+  if((port < 1) || (port > 65535))
+    return true;
+  if(WiFiServerNode::FindServer(port) != null)
+    return true;
+  if(includePlanned && newListen && (serverSpec.port == port))
+    return true;
+  return false;
+}
+
+bool ZConfig::validateWebDraft()
+{
+  if((webPortDraft < 1) || (webPortDraft > 65535))
+    return false;
+  if(!webEnabledDraft)
+    return true;
+  if(newListen && (serverSpec.port == webPortDraft))
+    return false;
+  bool willDestroyAll = (!newListen) && commandMode.preserveListeners;
+  if((!willDestroyAll) && (WiFiServerNode::FindServer(webPortDraft) != null))
+    return false;
+  return true;
+}
+
+bool ZConfig::applyWebDraft()
+{
+#if INCLUDE_WEBSERVER
+  String newSalt="";
+  String newHash="";
+  if(webPasswordChanged && webPasswordSetDraft)
+  {
+    if(!ZWebServer::hashPassword(webPasswordDraft,newSalt,newHash))
+    {
+      for(unsigned int i=0; i<newSalt.length(); i++) newSalt.setCharAt(i,0);
+      for(unsigned int i=0; i<newHash.length(); i++) newHash.setCharAt(i,0);
+      return false;
+    }
+  }
+  commandMode.webServerEnabled = webEnabledDraft;
+  commandMode.webServerPort = webPortDraft;
+  if(webPasswordChanged)
+  {
+    if(webPasswordSetDraft)
+    {
+      commandMode.webPasswordSalt = newSalt;
+      commandMode.webPasswordHash = newHash;
+    }
+    else
+    {
+      commandMode.webPasswordSalt = "";
+      commandMode.webPasswordHash = "";
+    }
+  }
+  for(unsigned int i=0; i<newSalt.length(); i++) newSalt.setCharAt(i,0);
+  for(unsigned int i=0; i<newHash.length(); i++) newHash.setCharAt(i,0);
+  newSalt="";
+  newHash="";
+  webPasswordChanged=false;
+  webPasswordSetDraft=false;
+  clearWebPasswordDraft();
+#endif
+  return true;
 }
 
 void ZConfig::serialIncoming()
 {
+#if INCLUDE_WEBSERVER
+  if(webSkipNextLF && (HWSerial.available()>0))
+  {
+    if(HWSerial.peek() == commandMode.LF[0])
+      HWSerial.read();
+    webSkipNextLF=false;
+  }
+  if(currState == ZCFGMENU_WEBPW)
+  {
+    commandMode.webPassPrompt = true;
+    bool crReceived = commandMode.readSerialStream();
+    if(!crReceived)
+      return;
+    int len = commandMode.eon;
+    String line = "";
+    line.reserve(len);
+    for(int i=0; i<len; i++)
+    {
+      char ch = (char)commandMode.nbuf[i];
+      if(commandMode.serial.isPetsciiMode())
+        ch = petToAsc(ch);
+      line += ch;
+    }
+    memset(commandMode.nbuf,0,MAX_COMMAND_SIZE);
+    commandMode.eon = 0;
+    commandMode.webPassPrompt = false;
+    commandMode.webPassSkipLF = false;
+    webSkipNextLF = true;
+    if(len == 0)
+    {
+      for(unsigned int i=0; i<line.length(); i++) line.setCharAt(i,0);
+      line="";
+      currState = ZCFGMENU_WEBMENU;
+      showMenu = true;
+      return;
+    }
+    bool valid = (len <= 64);
+    for(int i=0; valid && (i<len); i++)
+    {
+      char ch = line[i];
+      if((ch < 0x20) || (ch > 0x7E))
+        valid = false;
+    }
+    if(!valid)
+    {
+      for(unsigned int i=0; i<line.length(); i++) line.setCharAt(i,0);
+      line="";
+      serial.printf("%sInvalid password. Use 1-64 printable ASCII characters.%s",EOLNC,EOLNC);
+      commandMode.webPassPrompt = true;
+      commandMode.webPassSkipLF = false;
+      showMenu = true;
+      return;
+    }
+    if(line == "-")
+    {
+      webPasswordChanged = true;
+      webPasswordSetDraft = false;
+      clearWebPasswordDraft();
+      currState = ZCFGMENU_WEBMENU;
+      settingsChanged = true;
+      showMenu = true;
+      for(unsigned int i=0; i<line.length(); i++) line.setCharAt(i,0);
+      line="";
+      return;
+    }
+    webPasswordDraft = line;
+    webPasswordChanged = true;
+    webPasswordSetDraft = true;
+    settingsChanged = true;
+    currState = ZCFGMENU_WEBMENU;
+    showMenu = true;
+    for(unsigned int i=0; i<line.length(); i++) line.setCharAt(i,0);
+    line="";
+    return;
+  }
+#endif
   bool crReceived=commandMode.readSerialStream();
   if(crReceived)
   {
@@ -55,6 +213,14 @@ void ZConfig::serialIncoming()
 void ZConfig::switchBackToCommandMode()
 {
   debugPrintf("\r\nMode:Command\r\n");
+#if INCLUDE_WEBSERVER
+  clearWebPasswordDraft();
+  webPasswordChanged=false;
+  webPasswordSetDraft=false;
+  webSkipNextLF=false;
+  commandMode.webPassPrompt=false;
+  commandMode.webPassSkipLF=false;
+#endif
   commandMode.doEcho=savedEcho;
   currMode = &commandMode;
 }
@@ -144,6 +310,14 @@ void ZConfig::doModeCommand()
         currState=ZCFGMENU_BBSMENU;
         showMenu=true;
       }
+#if INCLUDE_WEBSERVER
+      else
+      if(c=='s') // web server
+      {
+        currState=ZCFGMENU_WEBMENU;
+        showMenu=true;
+      }
+#endif
       else
       if(c>47 && c<58) // its a phonebook entry!
       {
@@ -181,6 +355,22 @@ void ZConfig::doModeCommand()
       else
       if(c=='y')
       {
+#if INCLUDE_WEBSERVER
+        if(!validateWebDraft())
+        {
+          serial.printf("%sInvalid web server port or port conflicts with a BBS listener. Return to a menu to fix it.%s",EOLNC,EOLNC);
+          currState=ZCFGMENU_MAIN;
+          showMenu=true;
+          break;
+        }
+        if(!applyWebDraft())
+        {
+          serial.printf("%sFailed to configure web server password.%s",EOLNC,EOLNC);
+          showMenu=true;
+          break;
+        }
+        webServer.suspend();
+#endif
         if(newListen != commandMode.preserveListeners)
         {
           commandMode.preserveListeners=newListen;
@@ -223,6 +413,10 @@ void ZConfig::doModeCommand()
           serial.printf("%sFailed to save Settings.%s",EOLNC,EOLNC);
         else
           serial.printf("%sSettings saved.%s",EOLNC,EOLNC);
+#if INCLUDE_WEBSERVER
+        webServer.applyConfig();
+#endif
+        clearWebPasswordDraft();
         commandMode.showInitMessage();
         WiFiServerNode::SaveWiFiServers();
         switchBackToCommandMode();
@@ -265,7 +459,16 @@ void ZConfig::doModeCommand()
     {
       if(cmd.length()>0)
       {
-        serverSpec.port = atoi((char *)cmd.c_str());
+        int newPort = atoi((char *)cmd.c_str());
+#if INCLUDE_WEBSERVER
+        if(webEnabledDraft && (newPort == webPortDraft) && (newPort > 0))
+        {
+          serial.printf("%sPort %d is already used by the web server.%s%s",EOLNC,newPort,EOLNC,EOLNC);
+          showMenu=true;
+          break;
+        }
+#endif
+        serverSpec.port = newPort;
         settingsChanged=true;
       }
       currState=ZCFGMENU_BBSMENU;
@@ -312,35 +515,51 @@ void ZConfig::doModeCommand()
       else
       {
         ConnSettings flags(serverSpec.flagsBitmap);
+        bool changed=false;
         switch(c)
         {
         case 'h':
           currState=ZCFGMENU_NEWPORT;
           break;
         case 'd':
-          newListen=false;
-          settingsChanged=true;
+          if(newListen)
+          {
+            newListen=false;
+            changed=true;
+          }
           break;
         case 'p': 
           if(newListen)
           {
             flags.petscii=!flags.petscii;
-            settingsChanged=true;
+            changed=true;
           }
           break;
         case 't': 
           if(newListen)
           {
             flags.telnet=!flags.telnet;
-            settingsChanged=true;
+            changed=true;
           }
           break;
         case 'e':
           if(newListen)
+          {
             flags.echo=!flags.echo;
+            changed=true;
+          }
           else
+          {
+#if INCLUDE_WEBSERVER
+            if(webEnabledDraft && (serverSpec.port == webPortDraft))
+            {
+              serial.printf("%sPort %d is already used by the web server.%s%s",EOLNC,serverSpec.port,EOLNC,EOLNC);
+              break;
+            }
+#endif
             newListen=true;
-          settingsChanged=true;
+            changed=true;
+          }
           break;
         case 'f':
           if(newListen)
@@ -355,14 +574,14 @@ void ZConfig::doModeCommand()
               flags.rtscts=false;
             else
               flags.xonxoff=true;
-            settingsChanged=true;
+            changed=true;
           }
           break;
         case 's': 
           if(newListen)
           {
             flags.secure=!flags.secure;
-            settingsChanged=true;
+            changed=true;
           }
           break;
          
@@ -370,8 +589,11 @@ void ZConfig::doModeCommand()
           serial.printf("%sInvalid option '%s'.%s%s",EOLNC,cmd.c_str(),EOLNC,EOLNC);
           break;
         }
-        settingsChanged=true;
-        serverSpec.flagsBitmap = flags.getBitmap();
+        if(changed)
+        {
+          settingsChanged=true;
+          serverSpec.flagsBitmap = flags.getBitmap();
+        }
       }
       showMenu=true;
       break;
@@ -395,7 +617,7 @@ void ZConfig::doModeCommand()
           case 'g': lastGW = *newaddr; break;
           case 's': lastSN = *newaddr; break;
           }
-          free(newaddr);
+          delete newaddr;
         }
       }
       showMenu=true;
@@ -478,16 +700,24 @@ void ZConfig::doModeCommand()
       if(cmd.length()==0)
       {
         PhoneBookEntry *entry = PhoneBookEntry::findPhonebookEntry(lastNumber);
+        bool wasUpdate = (entry != null);
         if(entry != null)
-        {
-          serial.printf("%sPhonebook entry updated.%s%s",EOLNC,EOLNC,EOLNC);
           delete entry;
+        entry = new PhoneBookEntry(lastNumber,lastAddress.c_str(),lastOptions.c_str(),lastNotes.c_str());
+        (void)entry;
+        if(!PhoneBookEntry::savePhonebook())
+        {
+          PhoneBookEntry::loadPhonebook();
+          serial.printf("%sFailed to save phonebook entry.%s%s",EOLNC,EOLNC,EOLNC);
         }
         else
-          serial.printf("%sPhonebook entry added.%s%s",EOLNC,EOLNC,EOLNC);
-        entry = new PhoneBookEntry(lastNumber,lastAddress.c_str(),lastOptions.c_str(),lastNotes.c_str());
-        PhoneBookEntry::savePhonebook();
-        currState=ZCFGMENU_MAIN;
+        {
+          if(wasUpdate)
+            serial.printf("%sPhonebook entry updated.%s%s",EOLNC,EOLNC,EOLNC);
+          else
+            serial.printf("%sPhonebook entry added.%s%s",EOLNC,EOLNC,EOLNC);
+          currState=ZCFGMENU_MAIN;
+        }
       }
       else
       {
@@ -660,6 +890,78 @@ void ZConfig::doModeCommand()
         serial.setXON(true);
       }
       break;
+#if INCLUDE_WEBSERVER
+    case ZCFGMENU_WEBMENU:
+    {
+      if(cmd.length()==0)
+        currState=ZCFGMENU_MAIN;
+      else
+      {
+        switch(c)
+        {
+        case 'e':
+          if(webPortConflicts(webPortDraft,true))
+          {
+            serial.printf("%sPort %d is already in use by a BBS listener.%s%s",EOLNC,webPortDraft,EOLNC,EOLNC);
+          }
+          else
+          {
+            webEnabledDraft=true;
+            settingsChanged=true;
+          }
+          break;
+        case 'd':
+          webEnabledDraft=false;
+          settingsChanged=true;
+          break;
+        case 'p':
+        case 'o':
+          currState=ZCFGMENU_WEBPORT;
+          break;
+        case 's':
+        case 'w':
+        case 'c':
+          currState=ZCFGMENU_WEBPW;
+          commandMode.webPassPrompt=true;
+          break;
+        default:
+          serial.printf("%sInvalid option '%s'.%s%s",EOLNC,cmd.c_str(),EOLNC,EOLNC);
+          break;
+        }
+      }
+      showMenu=true;
+      break;
+    }
+    case ZCFGMENU_WEBPORT:
+    {
+      if(cmd.length()==0)
+      {
+        currState=ZCFGMENU_WEBMENU;
+        showMenu=true;
+        break;
+      }
+      int newPort=0;
+      if(!ZWebServer::parsePortString(cmd,newPort))
+        serial.printf("%sInvalid port. Enter a number from 1 to 65535.%s",EOLNC,EOLNC);
+      else
+      if(webPortConflicts(newPort,true))
+        serial.printf("%sPort %d is already in use by a BBS listener.%s%s",EOLNC,newPort,EOLNC,EOLNC);
+      else
+      {
+        webPortDraft=newPort;
+        settingsChanged=true;
+        currState=ZCFGMENU_WEBMENU;
+      }
+      showMenu=true;
+      break;
+    }
+    case ZCFGMENU_WEBPW:
+    {
+      currState=ZCFGMENU_WEBMENU;
+      showMenu=true;
+      break;
+    }
+#endif
   }
 }
 
@@ -700,6 +1002,12 @@ void ZConfig::loop()
         serial.printf("[FLOW] control: %s%s",flowName.c_str(),EOLNC);
         serial.printf("[ECHO] keystrokes: %s%s",savedEcho?"ON":"OFF",EOLNC);
         serial.printf("[BBS] host: %s%s",bbsMode.c_str(),EOLNC);
+#if INCLUDE_WEBSERVER
+        if(webEnabledDraft)
+          serial.printf("[SERVER] web: ON (port %d)%s",webPortDraft,EOLNC);
+        else
+          serial.printf("[SERVER] web: OFF%s",EOLNC);
+#endif
         serial.printf("[PRINT] spec: %s%s",printMode.getLastPrinterSpec(),EOLNC);
         serial.printf("[PETSCII] translation: %s%s",commandMode.serial.isPetsciiMode()?"ON":"OFF",EOLNC);
         serial.printf("[ADD] new phonebook entry%s",EOLNC);
@@ -873,9 +1181,38 @@ void ZConfig::loop()
         serial.printf("%sYour settings changed. Save (y/N)?",EOLNC);
         break;
       }
+#if INCLUDE_WEBSERVER
+      case ZCFGMENU_WEBMENU:
+      {
+        serial.printf("%sWeb server settings:%s",EOLNC,EOLNC);
+        if(webEnabledDraft)
+          serial.printf("[DISABLE] web server%s",EOLNC);
+        else
+          serial.printf("[ENABLE] web server%s",EOLNC);
+        serial.printf("[PORT] TCP port: %d%s",webPortDraft,EOLNC);
+        bool passSet = webPasswordChanged ? webPasswordSetDraft : (commandMode.webPasswordHash.length()>0);
+        serial.printf("[PASSWORD] web: %s%s",passSet?"SET":"NONE",EOLNC);
+        serial.printf("%sEnter option (e/d, p, s) or ENTER to exit%s: ",EOLNC,EOLNC);
+        break;
+      }
+      case ZCFGMENU_WEBPORT:
+      {
+        serial.printf("%sEnter a TCP port number (1-65535)%s: ",EOLNC,EOLNC);
+        break;
+      }
+      case ZCFGMENU_WEBPW:
+      {
+        serial.printf("%sEnter web password (blank keeps current, '-' clears)%s: ",EOLNC,EOLNC);
+        break;
+      }
+#endif
     }
   }
+#if INCLUDE_WEBSERVER
+  if((currState != ZCFGMENU_WEBPW) && checkPlusPlusPlusEscape())
+#else
   if(checkPlusPlusPlusEscape())
+#endif
   {
     switchBackToCommandMode();
   }

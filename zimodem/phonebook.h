@@ -27,7 +27,8 @@ class PhoneBookEntry
 
     static void loadPhonebook();
     static void clearPhonebook();
-    static void savePhonebook();
+    static bool savePhonebook();
+    static void removePhonebookFiles();
     static bool checkPhonebookEntry(String cmd);
     static PhoneBookEntry *findPhonebookEntry(long number);
     static PhoneBookEntry *findPhonebookEntry(String number);

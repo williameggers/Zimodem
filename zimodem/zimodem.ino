@@ -68,6 +68,14 @@ const char compile_date[] = __DATE__ " " __TIME__;
 # undef INCLUDE_CBMMODEM
 #endif
 
+#ifndef INCLUDE_WEBSERVER
+# ifdef ZIMODEM_ESP32
+#  define INCLUDE_WEBSERVER true
+# else
+#  define INCLUDE_WEBSERVER false
+# endif
+#endif
+
 #if SUPPORT_LED_PINS
 # ifdef GPIO_NUM_0
 #   define DEFAULT_PIN_AA GPIO_NUM_35
@@ -225,6 +233,9 @@ class ZMode
 #include "proto_ftp.h"
 #include "zconfigmode.h"
 #include "zcommand.h"
+#if INCLUDE_WEBSERVER
+# include "zwebserver.h"
+#endif
 #include "zprint.h"
 #include "zdisplay.h"
 #include "zusbmsc.h"
@@ -265,6 +276,9 @@ static OpModes altOpMode = OPMODE_NONE;
 static ZMode *currMode = null;
 static ZStream streamMode;
 static ZCommand commandMode;
+#if INCLUDE_WEBSERVER
+static ZWebServer webServer;
+#endif
 static ZPrint printMode;
 static ZConfig configMode;
 static RealTimeClock zclock(0);
@@ -371,21 +385,24 @@ static void setHostName(const char *hname)
 static void setNewStaticIPs(IPAddress *ip, IPAddress *dns, IPAddress *gateWay, IPAddress *subNet)
 {
   if(staticIP != null)
-    free(staticIP);
+    delete staticIP;
   staticIP = ip;
   if(staticDNS != null)
-    free(staticDNS);
+    delete staticDNS;
   staticDNS = dns;
   if(staticGW != null)
-    free(staticGW);
+    delete staticGW;
   staticGW = gateWay;
   if(staticSN != null)
-    free(staticSN);
+    delete staticSN;
   staticSN = subNet;
 }
 
 static bool connectWifi(const char* ssid, const char* password, IPAddress *ip, IPAddress *dns, IPAddress *gateWay, IPAddress *subNet)
 {
+#if INCLUDE_WEBSERVER
+  webServer.suspend();
+#endif
   wifiConnecting = true;
   wifiLastStatus = WL_IDLE_STATUS;
   zdisplayTick(true);
@@ -738,7 +755,7 @@ void checkFactoryReset()
         {
           SPIFFS.remove(CONFIG_FILE);
           SPIFFS.remove(CONFIG_FILE_OLD);
-          SPIFFS.remove("/zphonebook.txt");
+          PhoneBookEntry::removePhonebookFiles();
           SPIFFS.remove("/zlisteners.txt");
           SPIFFS.remove("/znick.txt");
           PhoneBookEntry::clearPhonebook();
@@ -756,10 +773,7 @@ void checkFactoryReset()
           wifiSSI="";
           wifiPW="";
           hostname="";
-          staticIP = null;
-          staticDNS = null;
-          staticGW = null;
-          staticSN = null;
+          setNewStaticIPs(null,null,null,null);
           delay(500);
           zclock.reset();
           commandMode.reset();
@@ -782,6 +796,9 @@ void loop()
     currMode->serialIncoming();
   }
   currMode->loop();
+#if INCLUDE_WEBSERVER
+  webServer.loop();
+#endif
   zclock.tick();
   zdisplayTick();
 }

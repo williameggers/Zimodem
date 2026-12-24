@@ -20,6 +20,82 @@ extern "C" void esp_yield();
 #  include "proto_ping.h"
 #endif
 
+static bool zcmdLogPortTokenOk(const String &in)
+{
+  String s = in;
+  s.trim();
+  if((s.length() < 1) || (s.length() > 5))
+    return false;
+  long val = 0;
+  for(unsigned int i=0; i<s.length(); i++)
+  {
+    char c = s[i];
+    if((c < '0') || (c > '9'))
+      return false;
+    val = (val * 10) + (c - '0');
+    if(val > 65535)
+      return false;
+  }
+  return (val >= 1) && (val <= 65535);
+}
+
+static bool zcmdSafeWebServerLogArg(const String &in)
+{
+  String r = in;
+  r.trim();
+  r.toLowerCase();
+  if((r == "0") || (r == "1") || (r == "p"))
+    return true;
+  String tokens[4];
+  int n = 0;
+  int start = 0;
+  for(int i=0; i<=(int)r.length(); i++)
+  {
+    if((i == (int)r.length()) || (r[i] == ','))
+    {
+      if(n >= 4)
+        return false;
+      String t = r.substring(start, i);
+      t.trim();
+      if(t.length() == 0)
+        return false;
+      tokens[n++] = t;
+      start = i + 1;
+    }
+  }
+  if((n == 2) && (tokens[0] == "1"))
+  {
+    if(tokens[1] == "p")
+      return true;
+    return zcmdLogPortTokenOk(tokens[1]);
+  }
+  if((n == 3) && (tokens[0] == "1") && (tokens[2] == "p"))
+    return zcmdLogPortTokenOk(tokens[1]);
+  return false;
+}
+
+static String zcmdRedactForLog(const String &text)
+{
+  String lower = text;
+  lower.toLowerCase();
+  int pos = lower.indexOf("webserver");
+  if(pos < 0)
+    return text;
+  String prefix = lower.substring(0, pos);
+  prefix.trim();
+  if((prefix.length() != 0) && !prefix.endsWith("+"))
+    return text;
+  int eq = text.indexOf('=', pos + 9);
+  if(eq < 0)
+    return text;
+  String rhs = text.substring(eq + 1);
+  if(zcmdSafeWebServerLogArg(rhs))
+    return text;
+  String out = text.substring(0, eq + 1);
+  out += "<redacted>";
+  return out;
+}
+
 ZCommand::ZCommand()
 {
   strcpy(CRLF,"\r\n");
@@ -215,6 +291,12 @@ void ZCommand::setConfigDefaults()
   machineState = stateMachine;
   termType = DEFAULT_TERMTYPE;
   busyMsg = DEFAULT_BUSYMSG;
+  webServerEnabled=false;
+  webServerPort=80;
+  webPasswordSalt="";
+  webPasswordHash="";
+  webPassPrompt=false;
+  webPassSkipLF=false;
   zdisplaySetEnabled(true);
 #if SUPPORT_LED_PINS
   if(pinSupport[DEFAULT_PIN_AA])
@@ -284,6 +366,10 @@ ZResult ZCommand::doResetCommand(bool resetOpMode)
    setOptionsFromSavedConfig(argv);
   memset(nbuf,0,MAX_COMMAND_SIZE);
   busyMode=false;
+#if INCLUDE_WEBSERVER
+  webServer.applyConfig();
+  webServer.invalidateSessions();
+#endif
   return ZOK;
 }
 
@@ -405,7 +491,8 @@ bool ZCommand::reSaveConfig(int retries)
   f.printf("%s,%s,%s,",zclockFormathex.c_str(),zclockHosthex.c_str(),hostnamehex.c_str());
   f.printf("%d,%s,%s,",printMode.getTimeoutDelayMs(),printSpechex.c_str(),termTypehex.c_str());
   f.printf("%s,%s,%s,%s,",staticIPstr.c_str(),staticDNSstr.c_str(),staticGWstr.c_str(),staticSNstr.c_str());
-  f.printf("%s,%d,%d,%d,%d",busyMsghex.c_str(),telnetSupport,streamMode.getHangupType(),altOpMode,zdisplayIsEnabled()?1:0);
+  f.printf("%s,%d,%d,%d,%d,",busyMsghex.c_str(),telnetSupport,streamMode.getHangupType(),altOpMode,zdisplayIsEnabled()?1:0);
+  f.printf("%d,%d,%s,%s",webServerEnabled?1:0,webServerPort,webPasswordSalt.c_str(),webPasswordHash.c_str());
   f.close();
   delay(500);
   if(SPIFFS.exists(CONFIG_FILE))
@@ -416,12 +503,12 @@ bool ZCommand::reSaveConfig(int retries)
     int argn=0;
     if((str!=null)&&(str.length()>0))
     {
-      debugPrintf("Saved Config: %s\r\n",str.c_str());
       for(int i=0;i<str.length();i++)
       {
         if((str[i]==',')&&(argn<=CFG_LAST))
           argn++;
       }
+      debugPrintf("Saved Config (%d fields).\r\n",argn);
     }
     if(argn==CFG_LAST)
       return true;
@@ -570,6 +657,45 @@ void ZCommand::setOptionsFromSavedConfig(String configArguments[])
     zdisplaySetEnabled(atoi(configArguments[CFG_DISPLAY].c_str()) != 0);
   else
     zdisplaySetEnabled(true);
+  webServerEnabled = false;
+  webServerPort = 80;
+  webPasswordSalt = "";
+  webPasswordHash = "";
+  if(configArguments[CFG_WEBSERVER_ENABLED].length()>0)
+    webServerEnabled = atoi(configArguments[CFG_WEBSERVER_ENABLED].c_str()) != 0;
+  if(configArguments[CFG_WEBSERVER_PORT].length()>0)
+  {
+    int p = atoi(configArguments[CFG_WEBSERVER_PORT].c_str());
+    if((p >= 1) && (p <= 65535))
+      webServerPort = p;
+  }
+  {
+    String salt = configArguments[CFG_WEBSERVER_SALT];
+    String hash = configArguments[CFG_WEBSERVER_HASH];
+    salt.trim();
+    hash.trim();
+    bool saltOk = (salt.length() == 32);
+    for(int i=0; saltOk && (i < salt.length()); i++)
+    {
+      char c = salt[i];
+      if(!(((c >= '0') && (c <= '9')) || ((c >= 'a') && (c <= 'f')) || ((c >= 'A') && (c <= 'F'))))
+        saltOk = false;
+    }
+    bool hashOk = (hash.length() == 64);
+    for(int i=0; hashOk && (i < hash.length()); i++)
+    {
+      char c = hash[i];
+      if(!(((c >= '0') && (c <= '9')) || ((c >= 'a') && (c <= 'f')) || ((c >= 'A') && (c <= 'F'))))
+        hashOk = false;
+    }
+    if(saltOk && hashOk)
+    {
+      salt.toUpperCase();
+      hash.toUpperCase();
+      webPasswordSalt = salt;
+      webPasswordHash = hash;
+    }
+  }
   updateAutoAnswer();
 }
 
@@ -586,7 +712,7 @@ void ZCommand::parseConfigOptions(String configArguments[])
   f.close();
   if((str!=null)&&(str.length()>0))
   {
-    debugPrintf("Read Config: %s\r\n",str.c_str());
+    debugPrintf("Read Config.\r\n");
     int argn=0;
     for(int i=0;i<str.length();i++)
     {
@@ -1721,7 +1847,7 @@ ZResult ZCommand::doWiFiCommand(int vval, uint8_t *vbuf, int vlen, bool isNumber
             {
               while(--i>=0)
               {
-                free(ip[i]);
+                delete ip[i];
                 ip[i]=null;
               }
               break;
@@ -1753,7 +1879,7 @@ ZResult ZCommand::doWiFiCommand(int vval, uint8_t *vbuf, int vlen, bool isNumber
       for(int ii=0;ii<4;ii++)
       {
         if(ip[ii]!=null)
-          free(ip[ii]);
+          delete ip[ii];
       }
       return ZERROR;
     }
@@ -1978,7 +2104,11 @@ ZResult ZCommand::doPhonebookCommand(unsigned long vval, uint8_t *vbuf, int vlen
     if(found==null)
       return ZERROR;
     delete found;
-    PhoneBookEntry::savePhonebook();
+    if(!PhoneBookEntry::savePhonebook())
+    {
+      PhoneBookEntry::loadPhonebook();
+      return ZERROR;
+    }
     return ZOK;
   }
   char *colon = strchr(rest,':');
@@ -1996,7 +2126,12 @@ ZResult ZCommand::doPhonebookCommand(unsigned long vval, uint8_t *vbuf, int vlen
   if(found != null)
     delete found;
   PhoneBookEntry *newEntry = new PhoneBookEntry(number,rest,dmodifiers,notes);
-  PhoneBookEntry::savePhonebook();
+  (void)newEntry;
+  if(!PhoneBookEntry::savePhonebook())
+  {
+    PhoneBookEntry::loadPhonebook();
+    return ZERROR;
+  }
   return ZOK;
 }
 
@@ -2052,6 +2187,10 @@ ZResult ZCommand::doAnswerCommand(int vval, uint8_t *vbuf, int vlen, bool isNumb
         return ZOK;
       s=s->next;
     }
+#if INCLUDE_WEBSERVER
+    if(webServerEnabled && (vval == webServerPort))
+      return ZERROR;
+#endif
     WiFiServerNode *newServer = new WiFiServerNode(vval, flagsBitmap);
     setCharArray(&(newServer->delimiters),tempDelimiters);
     setCharArray(&(newServer->maskOuts),tempMaskOuts);
@@ -2499,9 +2638,75 @@ bool ZCommand::readSerialStream()
   while((HWSerial.available()>0) && (!crReceived))
   {
     uint8_t c=HWSerial.read();
+    if(webPassPrompt)
+    {
+      if(webPassSkipLF && (c==LF[0]))
+      {
+        webPassSkipLF=false;
+        continue;
+      }
+      webPassSkipLF=false;
+      if((c==CR[0])||(c==LF[0]))
+      {
+        if((c==CR[0]) && (HWSerial.available()>0) && (HWSerial.peek()==LF[0]))
+          HWSerial.read();
+        crReceived=true;
+        break;
+      }
+      if(c>0)
+      {
+        if((c==19)&&(serial.getFlowControlType() == FCT_NORMAL))
+          serial.setXON(false);
+        else
+        if((c==19)
+        &&((serial.getFlowControlType() == FCT_AUTOOFF)
+           ||(serial.getFlowControlType() == FCT_MANUAL)))
+        {
+          packetXOn = false;
+        }
+        else
+        if((c==17)
+        &&(serial.getFlowControlType() == FCT_NORMAL))
+        {
+          serial.setXON(true);
+        }
+        else
+        if((c==17)
+        &&((serial.getFlowControlType() == FCT_AUTOOFF)
+           ||(serial.getFlowControlType() == FCT_MANUAL)))
+        {
+          packetXOn = true;
+          if(serial.getFlowControlType() == FCT_MANUAL)
+          {
+            sendNextPacket();
+          }
+        }
+        else
+        {
+          if((c==BS)||((BS==8)&&((c==20)||(c==127))))
+          {
+            if(eon>0)
+              nbuf[--eon]=0;
+          }
+          else
+          if(eon < (MAX_COMMAND_SIZE-1))
+          {
+            nbuf[eon++]=(char)c;
+            nbuf[eon]=0;
+          }
+          else
+          if(eon < MAX_COMMAND_SIZE)
+          {
+            nbuf[eon++]=0;
+          }
+        }
+      }
+      continue;
+    }
     logSerialIn(c);
     if((c==CR[0])||(c==LF[0]))
     {
+      webPassSkipLF = (c==CR[0]);
       if(doEcho)
       {
         echoEOLN(c);
@@ -2582,7 +2787,8 @@ String ZCommand::getNextSerialCommand()
   }
   eon=0;
 
-  debugPrintf("Next command: %s\r\n",currentCommand.c_str());
+  String logCommand = zcmdRedactForLog(currentCommand);
+  debugPrintf("Next command: %s\r\n",logCommand.c_str());
   return currentCommand;
 }
 
@@ -2625,6 +2831,203 @@ ZResult ZCommand::doTimeZoneSetupCommand(int vval, uint8_t *vbuf, int vlen, bool
   return ZOK;
 }
 
+ZResult ZCommand::doWebServerCommand(uint8_t *vbuf, int vlen)
+{
+#if INCLUDE_WEBSERVER
+  (void)vlen;
+  String arg = (char *)vbuf;
+  arg.trim();
+  if(!arg.startsWith("webserver"))
+    return ZERROR;
+  String rest = arg.substring(9);
+  rest.trim();
+  if((rest.length()==0) || (rest=="?"))
+  {
+    String out = "WEBSERVER: ";
+    out += webServerEnabled ? "ON" : "OFF";
+    out += " PORT=";
+    out += String(webServerPort);
+    out += " PASSWORD=";
+    out += (webPasswordHash.length()>0) ? "SET" : "NONE";
+    serial.prints(out);
+    serial.prints(EOLN);
+    return ZOK;
+  }
+  if(!rest.startsWith("="))
+    return ZERROR;
+  String rhs = rest.substring(1);
+  rhs.trim();
+  if(rhs.length()==0)
+    return ZERROR;
+
+  String tokens[4];
+  int ntok = 0;
+  int start = 0;
+  for(int i=0; i<=rhs.length(); i++)
+  {
+    if((i==rhs.length()) || (rhs[i]==','))
+    {
+      if(ntok >= 4)
+        return ZERROR;
+      String t = rhs.substring(start,i);
+      t.trim();
+      if(t.length()==0)
+        return ZERROR;
+      tokens[ntok++] = t;
+      start = i + 1;
+    }
+  }
+
+  if((ntok == 1) && (tokens[0] == "p"))
+  {
+    startWebPasswordPrompt();
+    return ZIGNORE_SPECIAL;
+  }
+  if((ntok == 1) && (tokens[0] == "0"))
+  {
+    webServerEnabled = false;
+    webServer.applyConfig();
+    return ZOK;
+  }
+
+  bool prompt = false;
+  int port = webServerPort;
+  if((ntok < 1) || (tokens[0] != "1"))
+    return ZERROR;
+  if(ntok == 1)
+  {
+  }
+  else
+  if(ntok == 2)
+  {
+    if(tokens[1] == "p")
+      prompt = true;
+    else
+    if(!ZWebServer::parsePortString(tokens[1], port))
+      return ZERROR;
+  }
+  else
+  if(ntok == 3)
+  {
+    if(tokens[2] != "p")
+      return ZERROR;
+    if(!ZWebServer::parsePortString(tokens[1], port))
+      return ZERROR;
+    prompt = true;
+  }
+  else
+    return ZERROR;
+
+  if((port < 1) || (port > 65535))
+    return ZERROR;
+  if(WiFiServerNode::FindServer(port) != null)
+    return ZERROR;
+
+  webServerPort = port;
+  webServerEnabled = true;
+  webServer.applyConfig();
+  if(prompt)
+  {
+    startWebPasswordPrompt();
+    return ZIGNORE_SPECIAL;
+  }
+  return ZOK;
+#else
+  (void)vbuf;
+  (void)vlen;
+  return ZERROR;
+#endif
+}
+
+void ZCommand::startWebPasswordPrompt()
+{
+#if INCLUDE_WEBSERVER
+  webPassPrompt = true;
+  memset(nbuf,0,MAX_COMMAND_SIZE);
+  eon = 0;
+  serial.prints(EOLN);
+  serial.prints("Enter web password (blank clears): ");
+  serial.flush();
+#endif
+}
+
+void ZCommand::handleWebPasswordLine()
+{
+  int len = eon;
+  bool valid = (len <= 64);
+  String line = "";
+  if(valid)
+  {
+    line.reserve(len);
+    for(int i=0; i<len; i++)
+    {
+      char ch = (char)nbuf[i];
+      if(serial.isPetsciiMode())
+        ch = petToAsc(ch);
+      if((ch < 0x20) || (ch > 0x7E))
+      {
+        valid = false;
+        break;
+      }
+      line += ch;
+    }
+  }
+  webPassPrompt = false;
+  webPassSkipLF = false;
+  memset(nbuf,0,MAX_COMMAND_SIZE);
+  eon = 0;
+  if(!valid)
+  {
+    for(unsigned int i=0; i<line.length(); i++)
+      line.setCharAt(i,0);
+    line = "";
+    serial.prints("ERROR");
+    serial.prints(EOLN);
+    return;
+  }
+#if INCLUDE_WEBSERVER
+  if(len == 0)
+  {
+    webPasswordSalt = "";
+    webPasswordHash = "";
+    serial.prints("OK");
+    serial.prints(EOLN);
+    webServer.applyConfig();
+  }
+  else
+  {
+    String salt = "";
+    String hash = "";
+    bool ok = ZWebServer::hashPassword(line, salt, hash);
+    if(ok)
+    {
+      webPasswordSalt = salt;
+      webPasswordHash = hash;
+      serial.prints("OK");
+      serial.prints(EOLN);
+      webServer.applyConfig();
+    }
+    else
+    {
+      serial.prints("ERROR");
+      serial.prints(EOLN);
+    }
+    for(unsigned int i=0; i<salt.length(); i++)
+      salt.setCharAt(i,0);
+    for(unsigned int i=0; i<hash.length(); i++)
+      hash.setCharAt(i,0);
+    salt = "";
+    hash = "";
+  }
+#else
+  serial.prints("ERROR");
+  serial.prints(EOLN);
+#endif
+  for(unsigned int i=0; i<line.length(); i++)
+    line.setCharAt(i,0);
+  line = "";
+}
+
 ZResult ZCommand::doSerialCommand()
 {
   int len=eon;
@@ -2637,10 +3040,11 @@ ZResult ZCommand::doSerialCommand()
     sbuf = previousCommand;
     len=previousCommand.length();
   }
+  String logCommand = zcmdRedactForLog(sbuf);
   if(logFileOpen)
-    logPrintfln("Command: %s",sbuf.c_str());
+    logPrintfln("Command: %s",logCommand.c_str());
   else
-    debugPrintf("Command: %s\r\n",sbuf.c_str());
+    debugPrintf("Command: %s\r\n",logCommand.c_str());
   
   int crc8=-1;  
   ZResult result=ZOK;
@@ -2792,8 +3196,11 @@ ZResult ZCommand::doSerialCommand()
         }
       }
       
+      String procLogBuf = (char *)vbuf;
+      if(lastCmd == '+')
+        procLogBuf = zcmdRedactForLog(procLogBuf);
       if(vlen > 0)
-        logPrintfln("Proc: %c %lu '%s'",lastCmd,vval,vbuf);
+        logPrintfln("Proc: %c %lu '%s'",lastCmd,vval,procLogBuf.c_str());
       else
         logPrintfln("Proc: %c %lu ''",lastCmd,vval);
       /*
@@ -2946,6 +3353,13 @@ ZResult ZCommand::doSerialCommand()
       case '+':
         for(int i=0;vbuf[i]!=0;i++)
           vbuf[i]=lc(vbuf[i]);
+#if INCLUDE_WEBSERVER
+        if(strncmp((const char *)vbuf,"webserver",9)==0)
+        {
+            result = doWebServerCommand(vbuf,vlen);
+        }
+        else
+#endif
         if(strcmp((const char *)vbuf,"config")==0)
         {
             configMode.switchTo();
@@ -3181,6 +3595,14 @@ ZResult ZCommand::doSerialCommand()
           if(vval == 86)
           {
             loadConfig();
+#if INCLUDE_WEBSERVER
+            webServerEnabled = false;
+            webServerPort = 80;
+            webPasswordSalt = "";
+            webPasswordHash = "";
+            webServer.applyConfig();
+            webServer.invalidateSessions();
+#endif
             zclock.reset();
             result = SPIFFS.format() ? ZOK : ZERROR;
             if(!reSaveConfig(10))
@@ -3190,7 +3612,7 @@ ZResult ZCommand::doSerialCommand()
           {
             SPIFFS.remove(CONFIG_FILE);
             SPIFFS.remove(CONFIG_FILE_OLD);
-            SPIFFS.remove("/zphonebook.txt");
+            PhoneBookEntry::removePhonebookFiles();
             SPIFFS.remove("/zlisteners.txt");
             PhoneBookEntry::clearPhonebook();
             if(WiFi.status() == WL_CONNECTED)
@@ -3198,10 +3620,7 @@ ZResult ZCommand::doSerialCommand()
             wifiSSI="";
             wifiPW="";
             hostname="";
-            staticIP = null;
-            staticDNS = null;
-            staticGW = null;
-            staticSN = null;
+            setNewStaticIPs(null,null,null,null);
             delay(500);
             zclock.reset();
             result=doResetCommand(true);
@@ -4357,6 +4776,12 @@ void ZCommand::checkPulseDial()
 void ZCommand::serialIncoming()
 {
   bool crReceived=readSerialStream();
+  if(webPassPrompt)
+  {
+    if(crReceived)
+      handleWebPasswordLine();
+    return;
+  }
   if((!crReceived)||(eon==0))
     return;
   //delay(200); // give a pause after receiving command before responding

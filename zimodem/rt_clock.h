@@ -138,6 +138,8 @@ public:
   int getTimeZoneCode();
   void setTimeZoneCode(int val);
   bool setTimeZone(String str);
+  bool isValidTimeZone(String str);
+  String getTimeZoneName();
 
   String getFormat();
   void setFormat(String fmt);

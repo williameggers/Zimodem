@@ -33,7 +33,10 @@ class ZConfig : public ZMode
       ZCFGMENU_NOTES=11,
       ZCFGMENU_NETMENU=12,
       ZCFGMENU_SUBNET=13,
-      ZCFGMENU_NEWPRINT=14
+      ZCFGMENU_NEWPRINT=14,
+      ZCFGMENU_WEBMENU=15,
+      ZCFGMENU_WEBPORT=16,
+      ZCFGMENU_WEBPW=17
     } currState;
     
     ZSerial serial; // storage for serial settings only
@@ -58,6 +61,17 @@ class ZConfig : public ZMode
     IPAddress lastDNS;
     IPAddress lastGW;
     IPAddress lastSN;
+    bool webEnabledDraft=false;
+    int webPortDraft=80;
+    bool webPasswordChanged=false;
+    bool webPasswordSetDraft=false;
+    bool webSkipNextLF=false;
+    String webPasswordDraft="";
+
+    void clearWebPasswordDraft();
+    bool webPortConflicts(int port, bool includePlanned);
+    bool validateWebDraft();
+    bool applyWebDraft();
 
   public:
     void switchTo();
